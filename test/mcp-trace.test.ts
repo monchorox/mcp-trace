@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { inspectTraceFile, parseTraceLines, summarizeTrace } from "../src/inspect.js";
+import { formatSummary, inspectTraceFile, parseTraceLines, summarizeTrace } from "../src/inspect.js";
 import { extractToolName, LineFrameParser } from "../src/parser.js";
 import { replayTraceFile } from "../src/replay.js";
 
@@ -60,11 +60,57 @@ test("summarizeTrace aggregates tool calls, latencies, and errors", () => {
   assert.equal(summary.responses, 1);
   assert.equal(summary.errors, 1);
   assert.equal(summary.avgLatencyMs, 20);
+  assert.equal(summary.p95LatencyMs, 25);
   assert.equal(summary.maxLatencyMs, 25);
   assert.equal(summary.tools.length, 1);
   assert.equal(summary.tools[0]?.name, "get_weather");
   assert.equal(summary.tools[0]?.calls, 2);
   assert.equal(summary.tools[0]?.errors, 1);
+  assert.equal(summary.tools[0]?.p95Ms, 25);
+});
+
+test("summarizeTrace and formatSummary handle single-sample traces for p95", () => {
+  const lines = [
+    JSON.stringify({
+      ts: "2026-12-06T00:00:00.000Z",
+      direction: "server->client",
+      kind: "response",
+      id: 1,
+      method: "tools/call",
+      toolName: "ping",
+      durationMs: 42,
+      payload: { jsonrpc: "2.0", id: 1, result: "pong" },
+    }),
+  ].join("\n");
+  const summary = summarizeTrace(parseTraceLines(lines));
+  assert.equal(summary.p95LatencyMs, 42);
+  assert.equal(summary.tools[0]?.p95Ms, 42);
+  const formatted = formatSummary(summary);
+  assert.match(formatted, /Latency:\s+avg 42\.0ms \| p95 42\.0ms \| max 42\.0ms/);
+  assert.match(formatted, /- ping: 1 calls, 0 errors, avg 42\.0ms, p95 42\.0ms, max 42\.0ms/);
+});
+
+test("summarizeTrace computes nearest-rank p95 across multiple samples", () => {
+  // 20 samples: 10, 20, ..., 200 -> ceil(0.95 * 20) - 1 = index 18 -> 190
+  const durations = [100, 10, 200, 50, 190, 20, 180, 30, 170, 40, 160, 60, 150, 70, 140, 80, 130, 90, 120, 110];
+  const lines = durations
+    .map((durationMs, i) =>
+      JSON.stringify({
+        ts: "2026-12-06T00:00:00.000Z",
+        direction: "server->client",
+        kind: "response",
+        id: i + 1,
+        method: "tools/call",
+        toolName: "query_db",
+        durationMs,
+        payload: { jsonrpc: "2.0", id: i + 1, result: {} },
+      }),
+    )
+    .join("\n");
+  const summary = summarizeTrace(parseTraceLines(lines));
+  assert.equal(summary.p95LatencyMs, 190);
+  assert.equal(summary.maxLatencyMs, 200);
+  assert.equal(summary.tools[0]?.p95Ms, 190);
 });
 
 test("end-to-end proxy records trace, inspect summarizes, and replay re-runs against mock server", async () => {

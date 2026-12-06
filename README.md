@@ -60,9 +60,13 @@ MCP Trace Summary
 
 ```bash
 node dist/src/cli.js replay session.jsonl -- python -m my_mcp_server
+# wait longer than the default 5000 ms for the server to answer:
+node dist/src/cli.js replay session.jsonl --timeout 10000 -- python -m my_mcp_server
 ```
 
 Exits with status `0` if all replayed calls succeed, or `1` if any JSON-RPC error is returned.
+`--timeout <ms>` sets how long replay waits for the server before collecting the
+responses it has; it must be a positive integer.
 
 ## Development
 

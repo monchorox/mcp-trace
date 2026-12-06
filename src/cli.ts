@@ -3,18 +3,24 @@ import { inspectTraceFile } from "./inspect.js";
 import { runProxy } from "./proxy.js";
 import { replayTraceFile } from "./replay.js";
 
+const REPLAY_TIMEOUT_DEFAULT_MS = 5000;
+
+/** The longest delay setTimeout honours; above this Node fires the timer immediately. */
+const MAX_TIMEOUT_MS = 2147483647;
+
 const HELP = `mcp-trace v0.1.0 — Zero-dependency MCP stdio proxy, profiler & replay debugger
 
 Usage:
   mcp-trace [--out <file.jsonl>] [--quiet] -- <server-cmd> [args...]
   mcp-trace inspect <trace.jsonl> [--json]
-  mcp-trace replay <trace.jsonl> -- <server-cmd> [args...]
+  mcp-trace replay <trace.jsonl> [--timeout <ms>] -- <server-cmd> [args...]
   mcp-trace --help
 
 Examples:
   mcp-trace --out session.jsonl -- python -m my_mcp_server
   mcp-trace inspect session.jsonl
   mcp-trace replay session.jsonl -- node ./server.js
+  mcp-trace replay session.jsonl --timeout 10000 -- node ./server.js
 `;
 
 async function main(): Promise<void> {
@@ -40,11 +46,32 @@ async function main(): Promise<void> {
     const file = argv[1];
     const sep = argv.indexOf("--");
     if (!file || sep === -1 || sep + 1 >= argv.length) {
-      process.stderr.write("Usage: mcp-trace replay <trace.jsonl> -- <command> [args...]\n");
+      process.stderr.write("Usage: mcp-trace replay <trace.jsonl> [--timeout <ms>] -- <command> [args...]\n");
       process.exit(1);
     }
+    const flags = argv.slice(2, sep);
+    let timeoutMs = REPLAY_TIMEOUT_DEFAULT_MS;
+    const timeoutAt = flags.indexOf("--timeout");
+    if (timeoutAt !== -1) {
+      const raw = flags[timeoutAt + 1];
+      // Node turns any setTimeout delay above 2^31-1 into 1 ms, which would kill the
+      // server before it answers, so the upper bound is part of the accepted range.
+      if (
+        raw === undefined
+        || !/^[1-9]\d*$/.test(raw)
+        || Number(raw) > MAX_TIMEOUT_MS
+      ) {
+        const got = raw === undefined ? "no value" : '"' + raw + '"';
+        process.stderr.write(
+          "Error: --timeout must be an integer from 1 to " + MAX_TIMEOUT_MS
+            + " milliseconds (got " + got + ").\n",
+        );
+        process.exit(1);
+      }
+      timeoutMs = Number(raw);
+    }
     const [cmd, ...cmdArgs] = argv.slice(sep + 1);
-    const result = await replayTraceFile(file, cmd, cmdArgs);
+    const result = await replayTraceFile(file, cmd, cmdArgs, timeoutMs);
     process.stdout.write(
       `Replayed ${result.sent} messages -> ${result.received} responses (${result.errors} errors)\n`,
     );

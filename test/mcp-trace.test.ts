@@ -132,3 +132,209 @@ rl.on("line", (line) => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+
+function runCli(args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  const cliPath = resolve("dist/src/cli.js");
+  return new Promise((resolveRun, rejectRun) => {
+    const proc = spawn(process.execPath, [cliPath, ...args], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    proc.stdout.on("data", (d: Buffer) => (stdout += d.toString("utf8")));
+    proc.stderr.on("data", (d: Buffer) => (stderr += d.toString("utf8")));
+    proc.on("error", rejectRun);
+    proc.on("close", (code) => resolveRun({ code, stdout, stderr }));
+  });
+}
+
+test("replay rejects a --timeout that is not a positive integer", async () => {
+  // 2147483648 is one past the longest delay setTimeout honours; Node would turn it
+  // into 1 ms and kill the server before it answers.
+  for (const value of [["0"], ["-5"], ["1.5"], ["abc"], ["2147483648"], []]) {
+    const result = await runCli([
+      "replay",
+      "session.jsonl",
+      "--timeout",
+      ...value,
+      "--",
+      process.execPath,
+      "-e",
+      "",
+    ]);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /--timeout must be an integer from 1 to 2147483647 milliseconds/);
+  }
+});
+
+test("HELP and the replay usage line document --timeout", async () => {
+  const help = await runCli(["--help"]);
+  assert.match(help.stdout, /replay <trace\.jsonl> \[--timeout <ms>\]/);
+
+  const noTarget = await runCli(["replay", "session.jsonl"]);
+  assert.equal(noTarget.code, 1);
+  assert.match(noTarget.stderr, /--timeout <ms>/);
+});
+
+test("replay accepts a positive --timeout and still replays the trace", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mcp-trace-timeout-"));
+  const serverPath = join(dir, "mock-mcp.mjs");
+  const tracePath = join(dir, "session.jsonl");
+
+  await writeFile(
+    serverPath,
+    "import readline from \"node:readline\";\n" +
+      "const rl = readline.createInterface({ input: process.stdin });\n" +
+      "rl.on(\"line\", (line) => {\n" +
+      "  if (!line.trim()) return;\n" +
+      "  const req = JSON.parse(line);\n" +
+      "  if (req.id !== undefined) {\n" +
+      "    process.stdout.write(JSON.stringify({ jsonrpc: \"2.0\", id: req.id, result: { ok: true } }) + \"\\n\");\n" +
+      "  }\n" +
+      "});\n",
+    "utf8",
+  );
+
+  await writeFile(
+    tracePath,
+    JSON.stringify({
+      ts: "2026-12-06T00:00:00.000Z",
+      direction: "client->server",
+      kind: "request",
+      id: 1,
+      method: "initialize",
+      payload: { jsonrpc: "2.0", id: 1, method: "initialize" },
+    }) + "\n",
+    "utf8",
+  );
+
+  try {
+    const result = await runCli([
+      "replay",
+      tracePath,
+      "--timeout",
+      "10000",
+      "--",
+      process.execPath,
+      serverPath,
+    ]);
+    assert.equal(result.code, 0);
+    assert.match(result.stdout, /Replayed 1 messages -> 1 responses/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a --timeout given to the server after -- is not consumed by the CLI", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mcp-trace-serverargs-"));
+  const serverPath = join(dir, "mock-mcp.mjs");
+  const tracePath = join(dir, "session.jsonl");
+  const argvPath = join(dir, "argv.json");
+
+  await writeFile(
+    serverPath,
+    "import { writeFileSync } from \"node:fs\";\n" +
+      "import readline from \"node:readline\";\n" +
+      "writeFileSync(process.env.MCP_ARGV_OUT, JSON.stringify(process.argv.slice(2)));\n" +
+      "const rl = readline.createInterface({ input: process.stdin });\n" +
+      "rl.on(\"line\", (line) => {\n" +
+      "  if (!line.trim()) return;\n" +
+      "  const req = JSON.parse(line);\n" +
+      "  if (req.id !== undefined) {\n" +
+      "    process.stdout.write(JSON.stringify({ jsonrpc: \"2.0\", id: req.id, result: {} }) + \"\\n\");\n" +
+      "  }\n" +
+      "});\n",
+    "utf8",
+  );
+
+  await writeFile(
+    tracePath,
+    JSON.stringify({
+      ts: "2026-12-06T00:00:00.000Z",
+      direction: "client->server",
+      kind: "request",
+      id: 1,
+      method: "initialize",
+      payload: { jsonrpc: "2.0", id: 1, method: "initialize" },
+    }) + "\n",
+    "utf8",
+  );
+
+  const previous = process.env.MCP_ARGV_OUT;
+  process.env.MCP_ARGV_OUT = argvPath;
+  try {
+    const result = await runCli([
+      "replay",
+      tracePath,
+      "--timeout",
+      "10000",
+      "--",
+      process.execPath,
+      serverPath,
+      "--timeout",
+      "7",
+    ]);
+    assert.equal(result.code, 0);
+    const serverArgs = JSON.parse(await readFile(argvPath, "utf8"));
+    assert.deepEqual(serverArgs, ["--timeout", "7"]);
+  } finally {
+    if (previous === undefined) delete process.env.MCP_ARGV_OUT;
+    else process.env.MCP_ARGV_OUT = previous;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("the --timeout the CLI accepts is the one replay waits with", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mcp-trace-deadline-"));
+  const serverPath = join(dir, "slow-mcp.mjs");
+  const tracePath = join(dir, "session.jsonl");
+
+  await writeFile(
+    serverPath,
+    "import readline from \"node:readline\";\n" +
+      "const rl = readline.createInterface({ input: process.stdin });\n" +
+      "rl.on(\"line\", (line) => {\n" +
+      "  if (!line.trim()) return;\n" +
+      "  const req = JSON.parse(line);\n" +
+      "  if (req.id === undefined) return;\n" +
+      "  setTimeout(() => {\n" +
+      "    process.stdout.write(JSON.stringify({ jsonrpc: \"2.0\", id: req.id, result: {} }) + \"\\n\");\n" +
+      "  }, 250);\n" +
+      "});\n",
+    "utf8",
+  );
+
+  await writeFile(
+    tracePath,
+    JSON.stringify({
+      ts: "2026-12-06T00:00:00.000Z",
+      direction: "client->server",
+      kind: "request",
+      id: 1,
+      method: "initialize",
+      payload: { jsonrpc: "2.0", id: 1, method: "initialize" },
+    }) + "\n",
+    "utf8",
+  );
+
+  try {
+    // The server needs ~250 ms. A shorter timeout must cut the run off...
+    const short = await runCli([
+      "replay", tracePath, "--timeout", "50", "--", process.execPath, serverPath,
+    ]);
+    assert.equal(short.code, 0);
+    assert.match(short.stdout, /Replayed 1 messages -> 0 responses/);
+
+    // ...and a longer one must collect the answer. Both use the same server, so a run
+    // that ignored the flag and fell back to the 5000 ms default would fail the first.
+    const long = await runCli([
+      "replay", tracePath, "--timeout", "5000", "--", process.execPath, serverPath,
+    ]);
+    assert.equal(long.code, 0);
+    assert.match(long.stdout, /Replayed 1 messages -> 1 responses/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

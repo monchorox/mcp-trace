@@ -5,6 +5,9 @@ import { replayTraceFile } from "./replay.js";
 
 const REPLAY_TIMEOUT_DEFAULT_MS = 5000;
 
+/** The longest delay setTimeout honours; above this Node fires the timer immediately. */
+const MAX_TIMEOUT_MS = 2147483647;
+
 const HELP = `mcp-trace v0.1.0 — Zero-dependency MCP stdio proxy, profiler & replay debugger
 
 Usage:
@@ -51,10 +54,17 @@ async function main(): Promise<void> {
     const timeoutAt = flags.indexOf("--timeout");
     if (timeoutAt !== -1) {
       const raw = flags[timeoutAt + 1];
-      if (raw === undefined || !/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
+      // Node turns any setTimeout delay above 2^31-1 into 1 ms, which would kill the
+      // server before it answers, so the upper bound is part of the accepted range.
+      if (
+        raw === undefined
+        || !/^[1-9]\d*$/.test(raw)
+        || Number(raw) > MAX_TIMEOUT_MS
+      ) {
         const got = raw === undefined ? "no value" : '"' + raw + '"';
         process.stderr.write(
-          "Error: --timeout must be a positive integer in milliseconds (got " + got + ").\n",
+          "Error: --timeout must be an integer from 1 to " + MAX_TIMEOUT_MS
+            + " milliseconds (got " + got + ").\n",
         );
         process.exit(1);
       }

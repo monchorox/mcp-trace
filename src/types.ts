@@ -1,0 +1,46 @@
+export interface JsonRpcMessage {
+  jsonrpc?: string;
+  id?: string | number | null;
+  method?: string;
+  params?: Record<string, unknown>;
+  result?: unknown;
+  error?: {
+    code: number;
+    message: string;
+    data?: unknown;
+  };
+}
+
+export type TraceDirection = "client->server" | "server->client";
+
+export interface TraceRecord {
+  ts: string;
+  direction: TraceDirection;
+  kind: "request" | "response" | "notification" | "error";
+  id?: string | number | null;
+  method?: string;
+  toolName?: string;
+  durationMs?: number;
+  errorCode?: number;
+  errorMessage?: string;
+  payload: JsonRpcMessage;
+}
+
+export interface ToolStats {
+  name: string;
+  calls: number;
+  errors: number;
+  avgMs: number;
+  maxMs: number;
+}
+
+export interface TraceSummary {
+  totalRecords: number;
+  requests: number;
+  responses: number;
+  notifications: number;
+  errors: number;
+  avgLatencyMs: number;
+  maxLatencyMs: number;
+  tools: ToolStats[];
+}

@@ -1,0 +1,73 @@
+#!/usr/bin/env node
+import { inspectTraceFile } from "./inspect.js";
+import { runProxy } from "./proxy.js";
+import { replayTraceFile } from "./replay.js";
+
+const HELP = `mcp-trace v0.1.0 — Zero-dependency MCP stdio proxy, profiler & replay debugger
+
+Usage:
+  mcp-trace [--out <file.jsonl>] [--quiet] -- <server-cmd> [args...]
+  mcp-trace inspect <trace.jsonl> [--json]
+  mcp-trace replay <trace.jsonl> -- <server-cmd> [args...]
+  mcp-trace --help
+
+Examples:
+  mcp-trace --out session.jsonl -- python -m my_mcp_server
+  mcp-trace inspect session.jsonl
+  mcp-trace replay session.jsonl -- node ./server.js
+`;
+
+async function main(): Promise<void> {
+  const argv = process.argv.slice(2);
+  if (argv.length === 0 || argv.includes("--help") || argv.includes("-h")) {
+    process.stdout.write(HELP);
+    process.exit(0);
+  }
+
+  if (argv[0] === "inspect") {
+    const file = argv[1];
+    if (!file) {
+      process.stderr.write("Error: missing trace file path.\n");
+      process.exit(1);
+    }
+    const asJson = argv.includes("--json");
+    const output = await inspectTraceFile(file, asJson);
+    process.stdout.write(output);
+    return;
+  }
+
+  if (argv[0] === "replay") {
+    const file = argv[1];
+    const sep = argv.indexOf("--");
+    if (!file || sep === -1 || sep + 1 >= argv.length) {
+      process.stderr.write("Usage: mcp-trace replay <trace.jsonl> -- <command> [args...]\n");
+      process.exit(1);
+    }
+    const [cmd, ...cmdArgs] = argv.slice(sep + 1);
+    const result = await replayTraceFile(file, cmd, cmdArgs);
+    process.stdout.write(
+      `Replayed ${result.sent} messages -> ${result.received} responses (${result.errors} errors)\n`,
+    );
+    process.exit(result.errors > 0 ? 1 : 0);
+  }
+
+  const sep = argv.indexOf("--");
+  if (sep === -1 || sep + 1 >= argv.length) {
+    process.stderr.write("Error: specify target server command after `--`.\n");
+    process.exit(1);
+  }
+
+  const flags = argv.slice(0, sep);
+  const [command, ...cmdArgs] = argv.slice(sep + 1);
+  const outIdx = flags.indexOf("--out");
+  const outFile = outIdx !== -1 ? flags[outIdx + 1] : undefined;
+  const quiet = flags.includes("--quiet");
+
+  const code = await runProxy({ command, args: cmdArgs, outFile, quiet });
+  process.exit(code);
+}
+
+main().catch((err: unknown) => {
+  process.stderr.write(`[mcp-trace] fatal: ${err instanceof Error ? err.message : String(err)}\n`);
+  process.exit(1);
+});

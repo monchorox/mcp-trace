@@ -1,0 +1,123 @@
+import { spawn } from "node:child_process";
+import { createWriteStream, type WriteStream } from "node:fs";
+import { extractToolName, LineFrameParser } from "./parser.js";
+import type { JsonRpcMessage, TraceRecord } from "./types.js";
+
+export interface ProxyOptions {
+  command: string;
+  args: string[];
+  outFile?: string;
+  quiet?: boolean;
+}
+
+interface PendingRequest {
+  method: string;
+  toolName?: string;
+  startedAt: number;
+}
+
+function formatStderrLine(rec: TraceRecord): string {
+  const arrow = rec.direction === "client->server" ? "->" : "<-";
+  const label = rec.toolName ? `${rec.method}(${rec.toolName})` : (rec.method ?? "response");
+  const idPart = rec.id !== undefined && rec.id !== null ? ` #${rec.id}` : "";
+  const durPart = rec.durationMs !== undefined ? ` (${rec.durationMs.toFixed(1)}ms)` : "";
+  const errPart = rec.errorMessage ? ` ERROR[${rec.errorCode}]: ${rec.errorMessage}` : "";
+  return `[mcp-trace] ${arrow} ${rec.kind}${idPart} ${label}${durPart}${errPart}\n`;
+}
+
+export function runProxy(options: ProxyOptions): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(options.command, options.args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      shell: false,
+    });
+
+    const outStream: WriteStream | null = options.outFile
+      ? createWriteStream(options.outFile, { flags: "a", encoding: "utf8" })
+      : null;
+
+    const pending = new Map<string, PendingRequest>();
+    const inParser = new LineFrameParser();
+    const outParser = new LineFrameParser();
+
+    const record = (rec: TraceRecord): void => {
+      if (outStream) outStream.write(`${JSON.stringify(rec)}\n`);
+      if (!options.quiet) process.stderr.write(formatStderrLine(rec));
+    };
+
+    const handleClientMessage = (msg: JsonRpcMessage): void => {
+      const hasId = msg.id !== undefined && msg.id !== null;
+      const toolName = extractToolName(msg);
+      if (hasId && msg.method) {
+        pending.set(String(msg.id), {
+          method: msg.method,
+          toolName,
+          startedAt: performance.now(),
+        });
+      }
+      record({
+        ts: new Date().toISOString(),
+        direction: "client->server",
+        kind: hasId ? "request" : "notification",
+        id: msg.id,
+        method: msg.method,
+        toolName,
+        payload: msg,
+      });
+    };
+
+    const handleServerMessage = (msg: JsonRpcMessage): void => {
+      const hasId = msg.id !== undefined && msg.id !== null;
+      const tracked = hasId ? pending.get(String(msg.id)) : undefined;
+      if (tracked && hasId) pending.delete(String(msg.id));
+
+      const durationMs = tracked ? performance.now() - tracked.startedAt : undefined;
+      const isError = Boolean(msg.error);
+
+      record({
+        ts: new Date().toISOString(),
+        direction: "server->client",
+        kind: isError ? "error" : hasId ? "response" : "notification",
+        id: msg.id,
+        method: tracked?.method ?? msg.method,
+        toolName: tracked?.toolName,
+        durationMs,
+        errorCode: msg.error?.code,
+        errorMessage: msg.error?.message,
+        payload: msg,
+      });
+    };
+
+    process.stdin.on("data", (chunk: Buffer) => {
+      child.stdin.write(chunk);
+      for (const msg of inParser.push(chunk.toString("utf8"))) {
+        handleClientMessage(msg);
+      }
+    });
+
+    process.stdin.on("end", () => {
+      child.stdin.end();
+    });
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      process.stdout.write(chunk);
+      for (const msg of outParser.push(chunk.toString("utf8"))) {
+        handleServerMessage(msg);
+      }
+    });
+
+    child.stderr.on("data", (chunk: Buffer) => {
+      process.stderr.write(chunk);
+    });
+
+    child.on("error", (err) => {
+      outStream?.end();
+      reject(err);
+    });
+
+    child.on("close", (code) => {
+      outStream?.end();
+      resolve(code ?? 0);
+    });
+  });
+}

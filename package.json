@@ -1,0 +1,37 @@
+{
+  "name": "mcp-trace",
+  "version": "0.1.0",
+  "description": "Zero-dependency CLI proxy, latency profiler, and JSON-RPC replay debugger for MCP (Model Context Protocol) stdio servers.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "mcp-trace": "./dist/src/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test dist/test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "json-rpc",
+    "debugger",
+    "profiler",
+    "cli",
+    "ai-agents",
+    "typescript"
+  ],
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.8.0"
+  }
+}

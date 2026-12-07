@@ -12,9 +12,11 @@ const HELP = `mcp-trace v0.1.0 — Zero-dependency MCP stdio proxy, profiler & r
 
 Usage:
   mcp-trace [--out <file.jsonl>] [--quiet] -- <server-cmd> [args...]
-  mcp-trace inspect <trace.jsonl> [--json]
+  mcp-trace inspect <trace.jsonl> [--filter <term>] [--json]
   mcp-trace replay <trace.jsonl> [--timeout <ms>] -- <server-cmd> [args...]
   mcp-trace --help
+
+  --filter matches inspect records by method or tool name, case-insensitively.
 
 Examples:
   mcp-trace --out session.jsonl -- python -m my_mcp_server
@@ -36,8 +38,15 @@ async function main(): Promise<void> {
       process.stderr.write("Error: missing trace file path.\n");
       process.exit(1);
     }
-    const asJson = argv.includes("--json");
-    const output = await inspectTraceFile(file, asJson);
+    const flags = argv.slice(2);
+    const asJson = flags.includes("--json");
+    const filterIndex = flags.indexOf("--filter");
+    const filterTerm = filterIndex === -1 ? undefined : flags[filterIndex + 1];
+    if (filterIndex !== -1 && (!filterTerm || filterTerm.startsWith("--"))) {
+      process.stderr.write("Usage: mcp-trace inspect <trace.jsonl> [--filter <term>] [--json]\n");
+      process.exit(1);
+    }
+    const output = await inspectTraceFile(file, asJson, filterTerm);
     process.stdout.write(output);
     return;
   }

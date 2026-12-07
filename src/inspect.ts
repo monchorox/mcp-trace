@@ -18,6 +18,14 @@ export function parseTraceLines(content: string): TraceRecord[] {
   return records;
 }
 
+export function filterTraceRecords(records: TraceRecord[], term: string): TraceRecord[] {
+  const query = term.toLowerCase();
+  return records.filter((record) =>
+    record.method?.toLowerCase().includes(query)
+    || record.toolName?.toLowerCase().includes(query),
+  );
+}
+
 // Nearest-rank / inclusive p95: index ceil(0.95 * n) - 1 on a sorted copy, clamped to the last sample.
 function computeP95(samples: number[]): number {
   if (samples.length === 0) return 0;
@@ -105,9 +113,10 @@ export function formatSummary(summary: TraceSummary): string {
   return `${lines.join("\n")}\n`;
 }
 
-export async function inspectTraceFile(filePath: string, asJson = false): Promise<string> {
+export async function inspectTraceFile(filePath: string, asJson = false, filterTerm?: string): Promise<string> {
   const content = await readFile(filePath, "utf8");
-  const records = parseTraceLines(content);
+  const parsedRecords = parseTraceLines(content);
+  const records = filterTerm ? filterTraceRecords(parsedRecords, filterTerm) : parsedRecords;
   const summary = summarizeTrace(records);
   return asJson ? `${JSON.stringify(summary, null, 2)}\n` : formatSummary(summary);
 }

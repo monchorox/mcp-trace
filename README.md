@@ -45,6 +45,8 @@ Live `stderr` output:
 node dist/src/cli.js inspect session.jsonl
 # or machine-readable JSON:
 node dist/src/cli.js inspect session.jsonl --json
+# filter by JSON-RPC method or tool name:
+node dist/src/cli.js inspect session.jsonl --filter search_docs
 ```
 
 ```text

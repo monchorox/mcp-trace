@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { formatSummary, inspectTraceFile, parseTraceLines, summarizeTrace } from "../src/inspect.js";
+import { filterTraceRecords, formatSummary, inspectTraceFile, parseTraceLines, summarizeTrace } from "../src/inspect.js";
 import { extractToolName, LineFrameParser } from "../src/parser.js";
 import { replayTraceFile } from "../src/replay.js";
 
@@ -67,6 +67,30 @@ test("summarizeTrace aggregates tool calls, latencies, and errors", () => {
   assert.equal(summary.tools[0]?.calls, 2);
   assert.equal(summary.tools[0]?.errors, 1);
   assert.equal(summary.tools[0]?.p95Ms, 25);
+});
+
+test("filterTraceRecords matches method and tool name case-insensitively", () => {
+  const records = parseTraceLines([
+    JSON.stringify({
+      ts: "2026-12-06T00:00:00.000Z",
+      direction: "client->server",
+      kind: "request",
+      method: "tools/call",
+      toolName: "search_docs",
+      payload: {},
+    }),
+    JSON.stringify({
+      ts: "2026-12-06T00:00:00.010Z",
+      direction: "client->server",
+      kind: "request",
+      method: "initialize",
+      payload: {},
+    }),
+  ].join("\n"));
+
+  assert.equal(filterTraceRecords(records, "TOOLS/CALL").length, 1);
+  assert.equal(filterTraceRecords(records, "SEARCH_DOCS").length, 1);
+  assert.equal(filterTraceRecords(records, "not-found").length, 0);
 });
 
 test("summarizeTrace and formatSummary handle single-sample traces for p95", () => {
@@ -194,6 +218,52 @@ function runCli(args: string[]): Promise<{ code: number | null; stdout: string; 
     proc.on("close", (code) => resolveRun({ code, stdout, stderr }));
   });
 }
+
+test("inspect filters before formatting both terminal and JSON summaries", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mcp-trace-filter-"));
+  const tracePath = join(dir, "session.jsonl");
+  const records = [
+    { direction: "client->server", kind: "request", method: "tools/call", toolName: "search_docs", payload: {} },
+    { direction: "server->client", kind: "response", method: "tools/call", toolName: "search_docs", durationMs: 20, payload: {} },
+    { direction: "client->server", kind: "request", method: "tools/call", toolName: "write_file", payload: {} },
+    { direction: "client->server", kind: "request", method: "initialize", payload: {} },
+  ];
+  await writeFile(tracePath, `${records.map((record) => JSON.stringify(record)).join("\n")}\n`, "utf8");
+
+  try {
+    const terminal = await runCli(["inspect", tracePath, "--filter", "SEARCH_DOCS"]);
+    assert.equal(terminal.code, 0);
+    assert.match(terminal.stdout, /Records:\s+2 \(1 req, 1 res/);
+    assert.match(terminal.stdout, /search_docs: 1 calls/);
+
+    const jsonResult = await runCli(["inspect", tracePath, "--filter", "tools/call", "--json"]);
+    assert.equal(jsonResult.code, 0);
+    const summary = JSON.parse(jsonResult.stdout);
+    assert.equal(summary.totalRecords, 3);
+    assert.equal(summary.requests, 2);
+    assert.equal(summary.responses, 1);
+
+    const noMatches = await runCli(["inspect", tracePath, "--filter", "missing-tool", "--json"]);
+    assert.equal(noMatches.code, 0);
+    assert.deepEqual(JSON.parse(noMatches.stdout), {
+      totalRecords: 0,
+      requests: 0,
+      responses: 0,
+      notifications: 0,
+      errors: 0,
+      avgLatencyMs: 0,
+      p95LatencyMs: 0,
+      maxLatencyMs: 0,
+      tools: [],
+    });
+
+    const missingTerm = await runCli(["inspect", tracePath, "--filter", "--json"]);
+    assert.equal(missingTerm.code, 1);
+    assert.match(missingTerm.stderr, /Usage: mcp-trace inspect/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test("replay rejects a --timeout that is not a positive integer", async () => {
   // 2147483648 is one past the longest delay setTimeout honours; Node would turn it

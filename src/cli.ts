@@ -37,7 +37,14 @@ async function main(): Promise<void> {
       process.exit(1);
     }
     const asJson = argv.includes("--json");
-    const output = await inspectTraceFile(file, asJson);
+    const filterAt = argv.indexOf("--filter");
+    const filter = filterAt !== -1 ? argv[filterAt + 1] : undefined;
+    if (filterAt !== -1 && filter === undefined) {
+      process.stderr.write("Error: --filter requires a value.
+");
+      process.exit(1);
+    }
+    const output = await inspectTraceFile(file, asJson, filter);
     process.stdout.write(output);
     return;
   }

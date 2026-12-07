@@ -36,8 +36,18 @@ async function main(): Promise<void> {
       process.stderr.write("Error: missing trace file path.\n");
       process.exit(1);
     }
-    const asJson = argv.includes("--json");
-    const output = await inspectTraceFile(file, asJson);
+    const flags = argv.slice(2);
+    const asJson = flags.includes("--json");
+    let filter: string | undefined;
+    const filterAt = flags.indexOf("--filter");
+    if (filterAt !== -1) {
+      filter = flags[filterAt + 1];
+      if (!filter?.trim() || filter.startsWith("--")) {
+        process.stderr.write("Error: --filter requires a search term.\n");
+        process.exit(1);
+      }
+    }
+    const output = await inspectTraceFile(file, asJson, filter);
     process.stdout.write(output);
     return;
   }

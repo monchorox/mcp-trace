@@ -96,8 +96,8 @@ export function formatSummary(summary: TraceSummary): string {
 export function filterTraceRecords(records: TraceRecord[], filter: string): TraceRecord[] {
   const needle = filter.toLowerCase();
   return records.filter((r) =>
-    (r.method?.toLowerCase().includes(needle) ?? false) ||
-    (r.toolName?.toLowerCase().includes(needle) ?? false),
+    (typeof r.method === "string" && r.method.toLowerCase().includes(needle)) ||
+    (typeof r.toolName === "string" && r.toolName.toLowerCase().includes(needle)),
   );
 }
 

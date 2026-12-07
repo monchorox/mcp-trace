@@ -361,7 +361,7 @@ test("inspect --filter changes the CLI summary without changing unfiltered outpu
   try {
     const file = join(dir, "trace.jsonl");
     const lines = [
-      { direction: "server->client", kind: "response", method: "tools/call", toolName: "Search_Docs", durationMs: 10 },
+      { direction: "server->client", kind: "response", method: "cache-hit", toolName: "Search_Docs", durationMs: 10 },
       { direction: "server->client", kind: "response", method: "tools/list", durationMs: 30 },
     ].map((record) => JSON.stringify(record));
     await writeFile(file, lines.join("\n"));
@@ -375,6 +375,16 @@ test("inspect --filter changes the CLI summary without changing unfiltered outpu
     assert.equal(summary.totalRecords, 1);
     assert.equal(summary.avgLatencyMs, 10);
     assert.deepEqual(summary.tools.map((tool: { name: string }) => tool.name), ["Search_Docs"]);
+
+    const hyphen = await runCli(["inspect", file, "--filter", "-h", "--json"]);
+    assert.equal(hyphen.code, 0, hyphen.stderr);
+    assert.equal(JSON.parse(hyphen.stdout).totalRecords, 1);
+
+    for (const args of [["--help"], ["inspect", "--help"], ["inspect", file, "-h"]]) {
+      const help = await runCli(args);
+      assert.equal(help.code, 0);
+      assert.match(help.stdout, /Usage:/);
+    }
 
     const missing = await runCli(["inspect", file, "--filter", "--json"]);
     assert.equal(missing.code, 1);

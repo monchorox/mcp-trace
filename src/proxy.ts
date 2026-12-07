@@ -8,6 +8,7 @@ export interface ProxyOptions {
   args: string[];
   outFile?: string;
   redact?: boolean;
+  redactKeys?: string[];
   quiet?: boolean;
 }
 
@@ -21,17 +22,27 @@ const SENSITIVE_KEYS = new Set([
   "authorization",
 ]);
 
-export function redactPayload(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(redactPayload);
+function redactWithSet(value: unknown, keys: Set<string>): unknown {
+  if (Array.isArray(value)) return value.map((item) => redactWithSet(item, keys));
   if (value === null || typeof value !== "object") return value;
 
   const redacted: Record<string, unknown> = {};
   for (const [key, nestedValue] of Object.entries(value)) {
-    redacted[key] = SENSITIVE_KEYS.has(key.toLowerCase())
+    redacted[key] = keys.has(key.toLowerCase())
       ? "[REDACTED]"
-      : redactPayload(nestedValue);
+      : redactWithSet(nestedValue, keys);
   }
   return redacted;
+}
+
+export function redactPayload(value: unknown, extraKeys?: Iterable<string>): unknown {
+  if (!extraKeys) return redactWithSet(value, SENSITIVE_KEYS);
+  const combined = new Set(SENSITIVE_KEYS);
+  for (const k of extraKeys) {
+    const trimmed = k.trim().toLowerCase();
+    if (trimmed) combined.add(trimmed);
+  }
+  return redactWithSet(value, combined);
 }
 
 interface PendingRequest {
@@ -64,10 +75,11 @@ export function runProxy(options: ProxyOptions): Promise<number> {
     const inParser = new LineFrameParser();
     const outParser = new LineFrameParser();
 
+    const shouldRedact = Boolean(options.redact || (options.redactKeys && options.redactKeys.length > 0));
     const record = (rec: TraceRecord): void => {
       if (outStream) {
-        const recorded = options.redact
-          ? { ...rec, payload: redactPayload(rec.payload) }
+        const recorded = shouldRedact
+          ? { ...rec, payload: redactPayload(rec.payload, options.redactKeys) }
           : rec;
         outStream.write(`${JSON.stringify(recorded)}\n`);
       }

@@ -540,3 +540,72 @@ test("the --timeout the CLI accepts is the one replay waits with", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("redactPayload supports custom extra keys case-insensitively", () => {
+  const payload = {
+    "X-Tenant-Secret": "abc",
+    nested: { session_id: "sess-123", ok: true },
+  };
+  const out = redactPayload(payload, ["x-tenant-secret", "SESSION_ID"]) as Record<string, unknown>;
+  assert.equal(out["X-Tenant-Secret"], "[REDACTED]");
+  assert.deepEqual(out["nested"], { session_id: "[REDACTED]", ok: true });
+});
+
+test("mcp-trace --redact-keys implies --redact and leaves wire bytes untouched", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mcp-trace-redact-keys-"));
+  const tracePath = join(dir, "trace.jsonl");
+  const serverPath = join(dir, "echo-server.mjs");
+
+  await writeFile(
+    serverPath,
+    `process.stdin.setEncoding("utf8");
+let buf = "";
+process.stdin.on("data", (c) => {
+  buf += c;
+  for (const line of buf.split("\\n")) {
+    if (!line.trim()) continue;
+    const msg = JSON.parse(line);
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { echo: msg.params } }) + "\\n");
+  }
+  buf = "";
+});
+`,
+    "utf8",
+  );
+
+  try {
+    const req = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { "X-Tenant-Secret": "super-secret", session_id: "s-42", plain: "hello" },
+    }) + "\n";
+
+    const res = await new Promise<{ code: number | null; stdout: string; stderr: string }>((done, fail) => {
+      const child = spawn(
+        process.execPath,
+        [resolve("dist/src/cli.js"), "--out", tracePath, "--redact-keys", "x-tenant-secret,session_id", "--quiet", "--", process.execPath, serverPath],
+        { stdio: ["pipe", "pipe", "pipe"] },
+      );
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (d) => { stdout += d.toString("utf8"); });
+      child.stderr.on("data", (d) => { stderr += d.toString("utf8"); });
+      child.on("error", fail);
+      child.on("close", (code) => done({ code, stdout, stderr }));
+      child.stdin.end(req);
+    });
+
+    assert.equal(res.code, 0, res.stderr);
+    // Wire bytes are never modified.
+    assert.match(res.stdout, /super-secret/);
+    assert.match(res.stdout, /s-42/);
+
+    const saved = await readFile(tracePath, "utf8");
+    assert.doesNotMatch(saved, /super-secret/);
+    assert.doesNotMatch(saved, /s-42/);
+    assert.match(saved, /\[REDACTED\]/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

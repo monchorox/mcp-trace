@@ -36,6 +36,8 @@ recorded JSON-RPC payloads:
 
 ```bash
 node dist/src/cli.js --out session.jsonl --redact -- python -m my_mcp_server
+# or extend redaction with custom sensitive keys (implies --redact):
+node dist/src/cli.js --out session.jsonl --redact-keys x-tenant-secret,session_id -- python -m my_mcp_server
 ```
 
 Redaction applies only to saved trace payloads; bytes forwarded between the host

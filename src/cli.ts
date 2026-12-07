@@ -11,13 +11,14 @@ const MAX_TIMEOUT_MS = 2147483647;
 const HELP = `mcp-trace v0.1.0 — Zero-dependency MCP stdio proxy, profiler & replay debugger
 
 Usage:
-  mcp-trace [--out <file.jsonl>] [--redact] [--quiet] -- <server-cmd> [args...]
+  mcp-trace [--out <file.jsonl>] [--redact] [--redact-keys <k1,k2>] [--quiet] -- <server-cmd> [args...]
   mcp-trace inspect <trace.jsonl> [--filter <term>] [--json]
   mcp-trace replay <trace.jsonl> [--timeout <ms>] -- <server-cmd> [args...]
   mcp-trace --help
 
   --redact replaces values of known sensitive keys in recorded payloads only.
            Forwarded stdin/stdout bytes are not modified.
+  --redact-keys <k1,k2> extends sensitive key redaction (implies --redact).
   --filter matches inspect records by method or tool name, case-insensitively.
 
 Examples:
@@ -100,9 +101,19 @@ async function main(): Promise<void> {
   const outIdx = flags.indexOf("--out");
   const outFile = outIdx !== -1 ? flags[outIdx + 1] : undefined;
   const redact = flags.includes("--redact");
+  const redactKeysIdx = flags.indexOf("--redact-keys");
+  let redactKeys: string[] | undefined;
+  if (redactKeysIdx !== -1) {
+    const rawKeys = flags[redactKeysIdx + 1];
+    if (!rawKeys || rawKeys.startsWith("--")) {
+      process.stderr.write("Error: --redact-keys requires a comma-separated list of keys.\n");
+      process.exit(1);
+    }
+    redactKeys = rawKeys.split(",").map((k) => k.trim()).filter(Boolean);
+  }
   const quiet = flags.includes("--quiet");
 
-  const code = await runProxy({ command, args: cmdArgs, outFile, redact, quiet });
+  const code = await runProxy({ command, args: cmdArgs, outFile, redact, redactKeys, quiet });
   process.exit(code);
 }
 

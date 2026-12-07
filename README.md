@@ -30,6 +30,17 @@ npm run build
 node dist/src/cli.js --out session.jsonl -- python -m my_mcp_server
 ```
 
+Add `--redact` to replace values for the exact, case-insensitive keys `api_key`,
+`apikey`, `x-api-key`, `token`, `secret`, `password`, and `authorization` in
+recorded JSON-RPC payloads:
+
+```bash
+node dist/src/cli.js --out session.jsonl --redact -- python -m my_mcp_server
+```
+
+Redaction applies only to saved trace payloads; bytes forwarded between the host
+and server remain unchanged. Other key names are not redacted.
+
 Live `stderr` output:
 
 ```text

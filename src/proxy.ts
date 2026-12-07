@@ -7,7 +7,31 @@ export interface ProxyOptions {
   command: string;
   args: string[];
   outFile?: string;
+  redact?: boolean;
   quiet?: boolean;
+}
+
+const SENSITIVE_KEYS = new Set([
+  "api_key",
+  "apikey",
+  "x-api-key",
+  "token",
+  "secret",
+  "password",
+  "authorization",
+]);
+
+export function redactPayload(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(redactPayload);
+  if (value === null || typeof value !== "object") return value;
+
+  const redacted: Record<string, unknown> = {};
+  for (const [key, nestedValue] of Object.entries(value)) {
+    redacted[key] = SENSITIVE_KEYS.has(key.toLowerCase())
+      ? "[REDACTED]"
+      : redactPayload(nestedValue);
+  }
+  return redacted;
 }
 
 interface PendingRequest {
@@ -41,7 +65,12 @@ export function runProxy(options: ProxyOptions): Promise<number> {
     const outParser = new LineFrameParser();
 
     const record = (rec: TraceRecord): void => {
-      if (outStream) outStream.write(`${JSON.stringify(rec)}\n`);
+      if (outStream) {
+        const recorded = options.redact
+          ? { ...rec, payload: redactPayload(rec.payload) }
+          : rec;
+        outStream.write(`${JSON.stringify(recorded)}\n`);
+      }
       if (!options.quiet) process.stderr.write(formatStderrLine(rec));
     };
 

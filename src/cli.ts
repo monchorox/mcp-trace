@@ -11,10 +11,13 @@ const MAX_TIMEOUT_MS = 2147483647;
 const HELP = `mcp-trace v0.1.0 — Zero-dependency MCP stdio proxy, profiler & replay debugger
 
 Usage:
-  mcp-trace [--out <file.jsonl>] [--quiet] -- <server-cmd> [args...]
+  mcp-trace [--out <file.jsonl>] [--redact] [--quiet] -- <server-cmd> [args...]
   mcp-trace inspect <trace.jsonl> [--json]
   mcp-trace replay <trace.jsonl> [--timeout <ms>] -- <server-cmd> [args...]
   mcp-trace --help
+
+  --redact replaces values of known sensitive keys in recorded payloads only.
+           Forwarded stdin/stdout bytes are not modified.
 
 Examples:
   mcp-trace --out session.jsonl -- python -m my_mcp_server
@@ -88,9 +91,10 @@ async function main(): Promise<void> {
   const [command, ...cmdArgs] = argv.slice(sep + 1);
   const outIdx = flags.indexOf("--out");
   const outFile = outIdx !== -1 ? flags[outIdx + 1] : undefined;
+  const redact = flags.includes("--redact");
   const quiet = flags.includes("--quiet");
 
-  const code = await runProxy({ command, args: cmdArgs, outFile, quiet });
+  const code = await runProxy({ command, args: cmdArgs, outFile, redact, quiet });
   process.exit(code);
 }
 

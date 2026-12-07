@@ -6,7 +6,34 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { formatSummary, inspectTraceFile, parseTraceLines, summarizeTrace } from "../src/inspect.js";
 import { extractToolName, LineFrameParser } from "../src/parser.js";
+import { redactPayload } from "../src/proxy.js";
 import { replayTraceFile } from "../src/replay.js";
+
+test("redactPayload recursively replaces sensitive values without mutating input", () => {
+  const payload = {
+    token: "client-token",
+    nested: [
+      { Authorization: "Bearer client-secret" },
+      { items: [{ password: "p@ss" }, { "x-api-key": "key" }] },
+    ],
+    secret: { retainedShape: "must not leak" },
+    empty: [],
+    absent: null,
+  };
+
+  assert.deepEqual(redactPayload(payload), {
+    token: "[REDACTED]",
+    nested: [
+      { Authorization: "[REDACTED]" },
+      { items: [{ password: "[REDACTED]" }, { "x-api-key": "[REDACTED]" }] },
+    ],
+    secret: "[REDACTED]",
+    empty: [],
+    absent: null,
+  });
+  assert.equal(payload.token, "client-token");
+  assert.deepEqual(payload.secret, { retainedShape: "must not leak" });
+});
 
 test("LineFrameParser splits chunked JSON-RPC lines and ignores noise", () => {
   const parser = new LineFrameParser();
@@ -175,6 +202,65 @@ rl.on("line", (line) => {
     assert.equal(replay.received, 2);
     assert.equal(replay.errors, 0);
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("redaction changes saved payloads only and preserves forwarded bytes", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mcp-trace-redact-"));
+  const serverPath = join(dir, "mock-mcp.mjs");
+  const tracePath = join(dir, "session.jsonl");
+  const stdinCapturePath = join(dir, "stdin.bin");
+  const request = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_docs","token":"client-token","items":[{"Authorization":"client-auth"}]}}\n';
+  const response = '{ "jsonrpc": "2.0", "id": 1, "result": {"api_key":"server-key","items":[{"Password":"server-password"}]}}\n';
+  const serverScript = `
+import { writeFileSync } from "node:fs";
+const chunks = [];
+process.stdin.on("data", (chunk) => chunks.push(chunk));
+process.stdin.on("end", () => {
+  writeFileSync(process.env.MCP_TRACE_STDIN_CAPTURE, Buffer.concat(chunks));
+  process.stdout.write(${JSON.stringify(response)});
+});
+`;
+  await writeFile(serverPath, serverScript, "utf8");
+
+  const previousCapturePath = process.env.MCP_TRACE_STDIN_CAPTURE;
+  process.env.MCP_TRACE_STDIN_CAPTURE = stdinCapturePath;
+  try {
+    const cliPath = resolve("dist/src/cli.js");
+    const stdoutChunks: Buffer[] = [];
+    await new Promise<void>((resolveRun, rejectRun) => {
+      const proc = spawn(
+        process.execPath,
+        [cliPath, "--out", tracePath, "--redact", "--quiet", "--", process.execPath, serverPath],
+        { stdio: ["pipe", "pipe", "pipe"] },
+      );
+      proc.stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
+      proc.on("error", rejectRun);
+      proc.on("close", (code) => {
+        assert.equal(code, 0);
+        resolveRun();
+      });
+      proc.stdin.end(request);
+    });
+
+    assert.deepEqual(Buffer.concat(stdoutChunks), Buffer.from(response));
+    assert.deepEqual(await readFile(stdinCapturePath), Buffer.from(request));
+
+    const records = parseTraceLines(await readFile(tracePath, "utf8"));
+    assert.equal(records.length, 2);
+    assert.deepEqual(records[0]?.payload.params, {
+      name: "search_docs",
+      token: "[REDACTED]",
+      items: [{ Authorization: "[REDACTED]" }],
+    });
+    assert.deepEqual(records[1]?.payload.result, {
+      api_key: "[REDACTED]",
+      items: [{ Password: "[REDACTED]" }],
+    });
+  } finally {
+    if (previousCapturePath === undefined) delete process.env.MCP_TRACE_STDIN_CAPTURE;
+    else process.env.MCP_TRACE_STDIN_CAPTURE = previousCapturePath;
     await rm(dir, { recursive: true, force: true });
   }
 });

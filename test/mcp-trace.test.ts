@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { inspectTraceFile, parseTraceLines, summarizeTrace } from "../src/inspect.js";
+import { filterTraceRecords, inspectTraceFile, parseTraceLines, summarizeTrace } from "../src/inspect.js";
 import { extractToolName, LineFrameParser } from "../src/parser.js";
 import { replayTraceFile } from "../src/replay.js";
 
@@ -337,4 +337,22 @@ test("the --timeout the CLI accepts is the one replay waits with", async () => {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+test("filterTraceRecords keeps only records matching the filter in method or toolName", () => {
+  const lines = [
+    JSON.stringify({ direction: "client->server", kind: "request", id: 1, method: "tools/call", toolName: "search_docs" }),
+    JSON.stringify({ direction: "server->client", kind: "response", id: 1, method: "tools/call", toolName: "search_docs", durationMs: 10 }),
+    JSON.stringify({ direction: "client->server", kind: "request", id: 2, method: "tools/list" }),
+    JSON.stringify({ direction: "server->client", kind: "response", id: 2, method: "tools/list", durationMs: 5 }),
+  ];
+  const records = parseTraceLines(lines.join('
+'));
+  const byTool = filterTraceRecords(records, 'search_docs');
+  assert.equal(byTool.length, 2);
+  assert.ok(byTool.every(r => r.toolName === 'search_docs'));
+  const byMethod = filterTraceRecords(records, 'tools/list');
+  assert.equal(byMethod.length, 2);
+  assert.ok(byMethod.every(r => r.method === 'tools/list'));
+  const caseInsensitive = filterTraceRecords(records, 'SEARCH_DOCS');
+  assert.equal(caseInsensitive.length, 2);
 });

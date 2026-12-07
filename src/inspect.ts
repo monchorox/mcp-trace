@@ -26,6 +26,32 @@ export function filterTraceRecords(records: TraceRecord[], term: string): TraceR
   );
 }
 
+export function filterErrorRecords(records: TraceRecord[]): TraceRecord[] {
+  const pending = new Map<string | number, number>();
+  const keepIndices = new Set<number>();
+
+  for (let i = 0; i < records.length; i++) {
+    const r = records[i]!;
+    const hasId = r.id !== undefined && r.id !== null;
+    if (r.kind === "request" && hasId) {
+      pending.set(r.id!, i);
+    } else if (r.kind === "response" && hasId) {
+      pending.delete(r.id!);
+    } else if (r.kind === "error") {
+      keepIndices.add(i);
+      if (hasId) {
+        const reqIdx = pending.get(r.id!);
+        if (reqIdx !== undefined) {
+          keepIndices.add(reqIdx);
+          pending.delete(r.id!);
+        }
+      }
+    }
+  }
+
+  return records.filter((_, i) => keepIndices.has(i));
+}
+
 // Nearest-rank / inclusive p95: index ceil(0.95 * n) - 1 on a sorted copy, clamped to the last sample.
 function computeP95(samples: number[]): number {
   if (samples.length === 0) return 0;
@@ -113,10 +139,20 @@ export function formatSummary(summary: TraceSummary): string {
   return `${lines.join("\n")}\n`;
 }
 
-export async function inspectTraceFile(filePath: string, asJson = false, filterTerm?: string): Promise<string> {
+export async function inspectTraceFile(
+  filePath: string,
+  asJson = false,
+  filterTerm?: string,
+  errorsOnly = false,
+): Promise<string> {
   const content = await readFile(filePath, "utf8");
   const parsedRecords = parseTraceLines(content);
-  const records = filterTerm ? filterTraceRecords(parsedRecords, filterTerm) : parsedRecords;
+  let records = errorsOnly ? filterErrorRecords(parsedRecords) : parsedRecords;
+  if (filterTerm) records = filterTraceRecords(records, filterTerm);
   const summary = summarizeTrace(records);
-  return asJson ? `${JSON.stringify(summary, null, 2)}\n` : formatSummary(summary);
+  if (asJson) return `${JSON.stringify(summary, null, 2)}\n`;
+  if (errorsOnly && summary.errors === 0) {
+    return "MCP Trace Summary\n  No errors found in trace.\n";
+  }
+  return formatSummary(summary);
 }

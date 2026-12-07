@@ -12,7 +12,7 @@ const HELP = `mcp-trace v0.1.0 — Zero-dependency MCP stdio proxy, profiler & r
 
 Usage:
   mcp-trace [--out <file.jsonl>] [--redact] [--redact-keys <k1,k2>] [--quiet] -- <server-cmd> [args...]
-  mcp-trace inspect <trace.jsonl> [--filter <term>] [--json]
+  mcp-trace inspect <trace.jsonl> [--filter <term>] [--errors-only] [--json]
   mcp-trace replay <trace.jsonl> [--timeout <ms>] -- <server-cmd> [args...]
   mcp-trace --help
 
@@ -20,6 +20,7 @@ Usage:
            Forwarded stdin/stdout bytes are not modified.
   --redact-keys <k1,k2> extends sensitive key redaction (implies --redact).
   --filter matches inspect records by method or tool name, case-insensitively.
+  --errors-only filters inspect output to error responses and their matching requests.
 
 Examples:
   mcp-trace --out session.jsonl -- python -m my_mcp_server
@@ -43,13 +44,14 @@ async function main(): Promise<void> {
     }
     const flags = argv.slice(2);
     const asJson = flags.includes("--json");
+    const errorsOnly = flags.includes("--errors-only");
     const filterIndex = flags.indexOf("--filter");
     const filterTerm = filterIndex === -1 ? undefined : flags[filterIndex + 1];
     if (filterIndex !== -1 && (!filterTerm || filterTerm.startsWith("--"))) {
-      process.stderr.write("Usage: mcp-trace inspect <trace.jsonl> [--filter <term>] [--json]\n");
+      process.stderr.write("Usage: mcp-trace inspect <trace.jsonl> [--filter <term>] [--errors-only] [--json]\n");
       process.exit(1);
     }
-    const output = await inspectTraceFile(file, asJson, filterTerm);
+    const output = await inspectTraceFile(file, asJson, filterTerm, errorsOnly);
     process.stdout.write(output);
     return;
   }

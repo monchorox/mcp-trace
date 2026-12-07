@@ -60,6 +60,8 @@ node dist/src/cli.js inspect session.jsonl
 node dist/src/cli.js inspect session.jsonl --json
 # filter by JSON-RPC method or tool name:
 node dist/src/cli.js inspect session.jsonl --filter search_docs
+# isolate only error responses and their matching requests:
+node dist/src/cli.js inspect session.jsonl --errors-only
 ```
 
 ```text

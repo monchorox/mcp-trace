@@ -93,9 +93,18 @@ export function formatSummary(summary: TraceSummary): string {
   return `${lines.join("\n")}\n`;
 }
 
-export async function inspectTraceFile(filePath: string, asJson = false): Promise<string> {
+export function filterTraceRecords(records: TraceRecord[], filter: string): TraceRecord[] {
+  const needle = filter.toLowerCase();
+  return records.filter((r) =>
+    (r.method?.toLowerCase().includes(needle) ?? false) ||
+    (r.toolName?.toLowerCase().includes(needle) ?? false),
+  );
+}
+
+export async function inspectTraceFile(filePath: string, asJson = false, filter?: string): Promise<string> {
   const content = await readFile(filePath, "utf8");
-  const records = parseTraceLines(content);
+  let records = parseTraceLines(content);
+  if (filter) records = filterTraceRecords(records, filter);
   const summary = summarizeTrace(records);
   return asJson ? `${JSON.stringify(summary, null, 2)}\n` : formatSummary(summary);
 }

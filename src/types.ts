@@ -31,6 +31,7 @@ export interface ToolStats {
   calls: number;
   errors: number;
   avgMs: number;
+  p95Ms: number;
   maxMs: number;
 }
 
@@ -41,6 +42,7 @@ export interface TraceSummary {
   notifications: number;
   errors: number;
   avgLatencyMs: number;
+  p95LatencyMs: number;
   maxLatencyMs: number;
   tools: ToolStats[];
 }

@@ -30,6 +30,19 @@ npm run build
 node dist/src/cli.js --out session.jsonl -- python -m my_mcp_server
 ```
 
+Add `--redact` to replace values for the exact, case-insensitive keys `api_key`,
+`apikey`, `x-api-key`, `token`, `secret`, `password`, and `authorization` in
+recorded JSON-RPC payloads:
+
+```bash
+node dist/src/cli.js --out session.jsonl --redact -- python -m my_mcp_server
+# or extend redaction with custom sensitive keys (implies --redact):
+node dist/src/cli.js --out session.jsonl --redact-keys x-tenant-secret,session_id -- python -m my_mcp_server
+```
+
+Redaction applies only to saved trace payloads; bytes forwarded between the host
+and server remain unchanged. Other key names are not redacted.
+
 Live `stderr` output:
 
 ```text
@@ -45,15 +58,19 @@ Live `stderr` output:
 node dist/src/cli.js inspect session.jsonl
 # or machine-readable JSON:
 node dist/src/cli.js inspect session.jsonl --json
+# filter by JSON-RPC method or tool name:
+node dist/src/cli.js inspect session.jsonl --filter search_docs
+# isolate only error responses and their matching requests:
+node dist/src/cli.js inspect session.jsonl --errors-only
 ```
 
 ```text
 MCP Trace Summary
   Records:       4 (2 req, 2 res, 0 notif, 0 err)
-  Latency:       avg 48.5ms | max 84.7ms
+  Latency:       avg 48.5ms | p95 84.7ms | max 84.7ms
 
   Tools:
-    - search_docs: 1 calls, 0 errors, avg 84.7ms, max 84.7ms
+    - search_docs: 1 calls, 0 errors, avg 84.7ms, p95 84.7ms, max 84.7ms
 ```
 
 ### 3. Replay a recorded session against a server (regression test)

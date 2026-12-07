@@ -12,7 +12,7 @@ const HELP = `mcp-trace v0.1.0 — Zero-dependency MCP stdio proxy, profiler & r
 
 Usage:
   mcp-trace [--out <file.jsonl>] [--quiet] -- <server-cmd> [args...]
-  mcp-trace inspect <trace.jsonl> [--json]
+  mcp-trace inspect <trace.jsonl> [--json] [--filter <term>]
   mcp-trace replay <trace.jsonl> [--timeout <ms>] -- <server-cmd> [args...]
   mcp-trace --help
 
@@ -37,14 +37,7 @@ async function main(): Promise<void> {
       process.exit(1);
     }
     const asJson = argv.includes("--json");
-    const filterAt = argv.indexOf("--filter");
-    const filter = filterAt !== -1 ? argv[filterAt + 1] : undefined;
-    if (filterAt !== -1 && filter === undefined) {
-      process.stderr.write("Error: --filter requires a value.
-");
-      process.exit(1);
-    }
-    const output = await inspectTraceFile(file, asJson, filter);
+    const output = await inspectTraceFile(file, asJson);
     process.stdout.write(output);
     return;
   }

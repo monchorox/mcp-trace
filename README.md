@@ -50,10 +50,10 @@ node dist/src/cli.js inspect session.jsonl --json
 ```text
 MCP Trace Summary
   Records:       4 (2 req, 2 res, 0 notif, 0 err)
-  Latency:       avg 48.5ms | max 84.7ms
+  Latency:       avg 48.5ms | p95 84.7ms | max 84.7ms
 
   Tools:
-    - search_docs: 1 calls, 0 errors, avg 84.7ms, max 84.7ms
+    - search_docs: 1 calls, 0 errors, avg 84.7ms, p95 84.7ms, max 84.7ms
 ```
 
 ### 3. Replay a recorded session against a server (regression test)

@@ -18,13 +18,21 @@ export function parseTraceLines(content: string): TraceRecord[] {
   return records;
 }
 
+// Nearest-rank / inclusive p95: index ceil(0.95 * n) - 1 on a sorted copy, clamped to the last sample.
+function computeP95(samples: number[]): number {
+  if (samples.length === 0) return 0;
+  const sorted = [...samples].sort((a, b) => a - b);
+  const idx = Math.min(Math.max(Math.ceil(0.95 * sorted.length) - 1, 0), sorted.length - 1);
+  return sorted[idx]!;
+}
+
 export function summarizeTrace(records: TraceRecord[]): TraceSummary {
   let requests = 0;
   let responses = 0;
   let notifications = 0;
   let errors = 0;
   const latencies: number[] = [];
-  const toolMap = new Map<string, { calls: number; errors: number; totalMs: number; maxMs: number }>();
+  const toolMap = new Map<string, { calls: number; errors: number; totalMs: number; maxMs: number; samples: number[] }>();
 
   for (const r of records) {
     if (r.kind === "request") requests++;
@@ -37,11 +45,12 @@ export function summarizeTrace(records: TraceRecord[]): TraceSummary {
     }
 
     if (r.direction === "server->client" && r.toolName) {
-      const entry = toolMap.get(r.toolName) ?? { calls: 0, errors: 0, totalMs: 0, maxMs: 0 };
+      const entry = toolMap.get(r.toolName) ?? { calls: 0, errors: 0, totalMs: 0, maxMs: 0, samples: [] };
       entry.calls++;
       if (r.kind === "error") entry.errors++;
       if (typeof r.durationMs === "number") {
         entry.totalMs += r.durationMs;
+        entry.samples.push(r.durationMs);
         if (r.durationMs > entry.maxMs) entry.maxMs = r.durationMs;
       }
       toolMap.set(r.toolName, entry);
@@ -50,6 +59,7 @@ export function summarizeTrace(records: TraceRecord[]): TraceSummary {
 
   const avgLatencyMs =
     latencies.length > 0 ? latencies.reduce((a, b) => a + b, 0) / latencies.length : 0;
+  const p95LatencyMs = computeP95(latencies);
   const maxLatencyMs = latencies.length > 0 ? Math.max(...latencies) : 0;
 
   const tools: ToolStats[] = [...toolMap.entries()]
@@ -58,6 +68,7 @@ export function summarizeTrace(records: TraceRecord[]): TraceSummary {
       calls: s.calls,
       errors: s.errors,
       avgMs: s.calls > 0 ? s.totalMs / s.calls : 0,
+      p95Ms: computeP95(s.samples),
       maxMs: s.maxMs,
     }))
     .sort((a, b) => b.calls - a.calls);
@@ -69,6 +80,7 @@ export function summarizeTrace(records: TraceRecord[]): TraceSummary {
     notifications,
     errors,
     avgLatencyMs,
+    p95LatencyMs,
     maxLatencyMs,
     tools,
   };
@@ -78,14 +90,14 @@ export function formatSummary(summary: TraceSummary): string {
   const lines = [
     `MCP Trace Summary`,
     `  Records:       ${summary.totalRecords} (${summary.requests} req, ${summary.responses} res, ${summary.notifications} notif, ${summary.errors} err)`,
-    `  Latency:       avg ${summary.avgLatencyMs.toFixed(1)}ms | max ${summary.maxLatencyMs.toFixed(1)}ms`,
+    `  Latency:       avg ${summary.avgLatencyMs.toFixed(1)}ms | p95 ${summary.p95LatencyMs.toFixed(1)}ms | max ${summary.maxLatencyMs.toFixed(1)}ms`,
   ];
 
   if (summary.tools.length > 0) {
     lines.push("", "  Tools:");
     for (const t of summary.tools) {
       lines.push(
-        `    - ${t.name}: ${t.calls} calls, ${t.errors} errors, avg ${t.avgMs.toFixed(1)}ms, max ${t.maxMs.toFixed(1)}ms`,
+        `    - ${t.name}: ${t.calls} calls, ${t.errors} errors, avg ${t.avgMs.toFixed(1)}ms, p95 ${t.p95Ms.toFixed(1)}ms, max ${t.maxMs.toFixed(1)}ms`,
       );
     }
   }

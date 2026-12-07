@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { filterTraceRecords, formatSummary, inspectTraceFile, parseTraceLines, summarizeTrace } from "../src/inspect.js";
+import { filterErrorRecords, filterTraceRecords, formatSummary, inspectTraceFile, parseTraceLines, summarizeTrace } from "../src/inspect.js";
 import { extractToolName, LineFrameParser } from "../src/parser.js";
 import { redactPayload } from "../src/proxy.js";
 import { replayTraceFile } from "../src/replay.js";
@@ -536,6 +536,62 @@ test("the --timeout the CLI accepts is the one replay waits with", async () => {
     ]);
     assert.equal(long.code, 0);
     assert.match(long.stdout, /Replayed 1 messages -> 1 responses/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("filterErrorRecords keeps error responses with their matching requests", () => {
+  const records = parseTraceLines([
+    JSON.stringify({ ts: "t1", direction: "client->server", kind: "request", id: 1, method: "tools/call", toolName: "ok_tool", payload: {} }),
+    JSON.stringify({ ts: "t2", direction: "server->client", kind: "response", id: 1, method: "tools/call", toolName: "ok_tool", durationMs: 5, payload: {} }),
+    JSON.stringify({ ts: "t3", direction: "client->server", kind: "request", id: 2, method: "tools/call", toolName: "bad_tool", payload: {} }),
+    JSON.stringify({ ts: "t4", direction: "server->client", kind: "error", id: 2, method: "tools/call", toolName: "bad_tool", durationMs: 9, errorCode: -32603, payload: {} }),
+  ].join("\n"));
+
+  const filtered = filterErrorRecords(records);
+  assert.equal(filtered.length, 2);
+  assert.deepEqual(filtered.map((r) => r.id), [2, 2]);
+});
+
+test("mcp-trace inspect --errors-only composes with --filter and --json and handles empty errors", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mcp-trace-errors-only-"));
+  const tracePath = join(dir, "session.jsonl");
+  const cleanTracePath = join(dir, "clean.jsonl");
+
+  await writeFile(
+    tracePath,
+    [
+      JSON.stringify({ ts: "t1", direction: "client->server", kind: "request", id: 1, method: "tools/call", toolName: "ok_tool", payload: {} }),
+      JSON.stringify({ ts: "t2", direction: "server->client", kind: "response", id: 1, method: "tools/call", toolName: "ok_tool", durationMs: 5, payload: {} }),
+      JSON.stringify({ ts: "t3", direction: "client->server", kind: "request", id: 2, method: "tools/call", toolName: "bad_tool", payload: {} }),
+      JSON.stringify({ ts: "t4", direction: "server->client", kind: "error", id: 2, method: "tools/call", toolName: "bad_tool", durationMs: 9, errorCode: -32603, payload: {} }),
+      JSON.stringify({ ts: "t5", direction: "client->server", kind: "request", id: 3, method: "tools/call", toolName: "other_err", payload: {} }),
+      JSON.stringify({ ts: "t6", direction: "server->client", kind: "error", id: 3, method: "tools/call", toolName: "other_err", durationMs: 11, errorCode: -32602, payload: {} }),
+    ].join("\n") + "\n",
+    "utf8",
+  );
+  await writeFile(
+    cleanTracePath,
+    [
+      JSON.stringify({ ts: "t1", direction: "client->server", kind: "request", id: 1, method: "initialize", payload: {} }),
+      JSON.stringify({ ts: "t2", direction: "server->client", kind: "response", id: 1, method: "initialize", durationMs: 3, payload: {} }),
+    ].join("\n") + "\n",
+    "utf8",
+  );
+
+  try {
+    const jsonRes = await runCli(["inspect", tracePath, "--errors-only", "--filter", "bad_tool", "--json"]);
+    assert.equal(jsonRes.code, 0, jsonRes.stderr);
+    const parsed = JSON.parse(jsonRes.stdout) as { totalRecords: number; requests: number; errors: number; tools: Array<{ name: string }> };
+    assert.equal(parsed.totalRecords, 2);
+    assert.equal(parsed.requests, 1);
+    assert.equal(parsed.errors, 1);
+    assert.deepEqual(parsed.tools.map((t) => t.name), ["bad_tool"]);
+
+    const emptyRes = await runCli(["inspect", cleanTracePath, "--errors-only"]);
+    assert.equal(emptyRes.code, 0, emptyRes.stderr);
+    assert.match(emptyRes.stdout, /No errors found in trace/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

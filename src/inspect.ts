@@ -26,6 +26,17 @@ export function filterTraceRecords(records: TraceRecord[], term: string): TraceR
   );
 }
 
+export function filterErrorRecords(records: TraceRecord[]): TraceRecord[] {
+  const errorIds = new Set(
+    records
+      .filter((r) => r.kind === "error" && r.id !== undefined && r.id !== null)
+      .map((r) => r.id),
+  );
+  return records.filter(
+    (r) => r.kind === "error" || (r.kind === "request" && r.id !== undefined && r.id !== null && errorIds.has(r.id)),
+  );
+}
+
 // Nearest-rank / inclusive p95: index ceil(0.95 * n) - 1 on a sorted copy, clamped to the last sample.
 function computeP95(samples: number[]): number {
   if (samples.length === 0) return 0;
@@ -113,10 +124,20 @@ export function formatSummary(summary: TraceSummary): string {
   return `${lines.join("\n")}\n`;
 }
 
-export async function inspectTraceFile(filePath: string, asJson = false, filterTerm?: string): Promise<string> {
+export async function inspectTraceFile(
+  filePath: string,
+  asJson = false,
+  filterTerm?: string,
+  errorsOnly = false,
+): Promise<string> {
   const content = await readFile(filePath, "utf8");
   const parsedRecords = parseTraceLines(content);
-  const records = filterTerm ? filterTraceRecords(parsedRecords, filterTerm) : parsedRecords;
+  let records = errorsOnly ? filterErrorRecords(parsedRecords) : parsedRecords;
+  if (filterTerm) records = filterTraceRecords(records, filterTerm);
   const summary = summarizeTrace(records);
-  return asJson ? `${JSON.stringify(summary, null, 2)}\n` : formatSummary(summary);
+  if (asJson) return `${JSON.stringify(summary, null, 2)}\n`;
+  if (errorsOnly && summary.errors === 0) {
+    return "MCP Trace Summary\n  No errors found in trace.\n";
+  }
+  return formatSummary(summary);
 }

@@ -554,6 +554,24 @@ test("filterErrorRecords keeps error responses with their matching requests", ()
   assert.deepEqual(filtered.map((r) => r.id), [2, 2]);
 });
 
+test("filterErrorRecords does not leak earlier successful requests when request IDs are reused", () => {
+  const records = parseTraceLines([
+    // Run 1: id=1 succeeds and must be retired
+    JSON.stringify({ ts: "t1", direction: "client->server", kind: "request", id: 1, method: "tools/call", toolName: "ok_tool", payload: {} }),
+    JSON.stringify({ ts: "t2", direction: "server->client", kind: "response", id: 1, method: "tools/call", toolName: "ok_tool", durationMs: 4, payload: {} }),
+    // Run 2: id=1 is reused and fails
+    JSON.stringify({ ts: "t3", direction: "client->server", kind: "request", id: 1, method: "tools/call", toolName: "bad_tool", payload: {} }),
+    JSON.stringify({ ts: "t4", direction: "server->client", kind: "error", id: 1, method: "tools/call", toolName: "bad_tool", durationMs: 7, errorCode: -32603, payload: {} }),
+  ].join("\n"));
+
+  const filtered = filterErrorRecords(records);
+  assert.equal(filtered.length, 2);
+  assert.deepEqual(filtered.map((r) => [r.ts, r.kind, r.toolName]), [
+    ["t3", "request", "bad_tool"],
+    ["t4", "error", "bad_tool"],
+  ]);
+});
+
 test("mcp-trace inspect --errors-only composes with --filter and --json and handles empty errors", async () => {
   const dir = await mkdtemp(join(tmpdir(), "mcp-trace-errors-only-"));
   const tracePath = join(dir, "session.jsonl");

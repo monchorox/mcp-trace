@@ -21,8 +21,8 @@ export function parseTraceLines(content: string): TraceRecord[] {
 export function filterTraceRecords(records: TraceRecord[], term: string): TraceRecord[] {
   const query = term.toLowerCase();
   return records.filter((record) =>
-    record.method?.toLowerCase().includes(query)
-    || record.toolName?.toLowerCase().includes(query),
+    (typeof record.method === "string" && record.method.toLowerCase().includes(query))
+    || (typeof record.toolName === "string" && record.toolName.toLowerCase().includes(query)),
   );
 }
 

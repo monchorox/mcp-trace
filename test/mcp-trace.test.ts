@@ -683,3 +683,51 @@ process.stdin.on("data", (c) => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("inspect --filter changes the CLI summary without changing unfiltered output", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mcp-trace-filter-"));
+  try {
+    const file = join(dir, "trace.jsonl");
+    const lines = [
+      { direction: "server->client", kind: "response", method: "cache-hit", toolName: "Search_Docs", durationMs: 10 },
+      { direction: "server->client", kind: "response", method: "tools/list", durationMs: 30 },
+    ].map((record) => JSON.stringify(record));
+    await writeFile(file, lines.join("\n"));
+    const unfiltered = await runCli(["inspect", file, "--json"]);
+    assert.equal(unfiltered.code, 0, unfiltered.stderr);
+    assert.equal(JSON.parse(unfiltered.stdout).totalRecords, 2);
+
+    const filtered = await runCli(["inspect", file, "--filter", "search_docs", "--json"]);
+    assert.equal(filtered.code, 0, filtered.stderr);
+    const summary = JSON.parse(filtered.stdout);
+    assert.equal(summary.totalRecords, 1);
+    assert.equal(summary.avgLatencyMs, 10);
+    assert.deepEqual(summary.tools.map((tool: { name: string }) => tool.name), ["Search_Docs"]);
+
+    const hyphen = await runCli(["inspect", file, "--filter", "-h", "--json"]);
+    assert.equal(hyphen.code, 0, hyphen.stderr);
+    assert.equal(JSON.parse(hyphen.stdout).totalRecords, 1);
+
+    for (const args of [["--help"], ["inspect", "--help"], ["inspect", file, "-h"]]) {
+      const help = await runCli(args);
+      assert.equal(help.code, 0);
+      assert.match(help.stdout, /Usage:/);
+    }
+
+    const missing = await runCli(["inspect", file, "--filter", "--json"]);
+    assert.equal(missing.code, 1);
+    assert.match(missing.stderr, /Usage: mcp-trace inspect/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("filterTraceRecords ignores non-string method and tool names", () => {
+  const records = parseTraceLines([
+    { direction: "client->server", kind: "request", method: 123, toolName: "Search_Docs" },
+    { direction: "client->server", kind: "request", method: "tools/call", toolName: {} },
+    { direction: "client->server", kind: "request", method: [], toolName: false },
+  ].map((record) => JSON.stringify(record)).join("\n"));
+  assert.deepEqual(filterTraceRecords(records, "search_docs"), [records[0]]);
+  assert.deepEqual(filterTraceRecords(records, "tools/call"), [records[1]]);
+});

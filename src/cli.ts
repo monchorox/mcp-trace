@@ -31,7 +31,11 @@ Examples:
 
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
-  if (argv.length === 0 || argv.includes("--help") || argv.includes("-h")) {
+  const filterAt = argv[0] === "inspect" ? argv.indexOf("--filter", 2) : -1;
+  const wantsHelp = argv.some((arg, index) =>
+    (filterAt === -1 || index !== filterAt + 1) && (arg === "--help" || arg === "-h"),
+  );
+  if (argv.length === 0 || wantsHelp) {
     process.stdout.write(HELP);
     process.exit(0);
   }
@@ -45,9 +49,8 @@ async function main(): Promise<void> {
     const flags = argv.slice(2);
     const asJson = flags.includes("--json");
     const errorsOnly = flags.includes("--errors-only");
-    const filterIndex = flags.indexOf("--filter");
-    const filterTerm = filterIndex === -1 ? undefined : flags[filterIndex + 1];
-    if (filterIndex !== -1 && (!filterTerm || filterTerm.startsWith("--"))) {
+    const filterTerm = filterAt === -1 ? undefined : argv[filterAt + 1];
+    if (filterAt !== -1 && (!filterTerm?.trim() || filterTerm.startsWith("--"))) {
       process.stderr.write("Usage: mcp-trace inspect <trace.jsonl> [--filter <term>] [--errors-only] [--json]\n");
       process.exit(1);
     }

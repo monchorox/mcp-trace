@@ -8,7 +8,7 @@ const REPLAY_TIMEOUT_DEFAULT_MS = 5000;
 /** The longest delay setTimeout honours; above this Node fires the timer immediately. */
 const MAX_TIMEOUT_MS = 2147483647;
 
-const HELP = `mcp-trace v0.1.0 — Zero-dependency MCP stdio proxy, profiler & replay debugger
+const HELP = `mcp-trace v0.1.0 - Zero-dependency MCP stdio proxy, profiler & replay debugger
 
 Usage:
   mcp-trace [--out <file.jsonl>] [--redact] [--redact-keys <k1,k2>] [--quiet] -- <server-cmd> [args...]

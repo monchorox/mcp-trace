@@ -1,21 +1,29 @@
 {
-  "name": "mcp-trace",
+  "name": "@monchorox/mcp-trace",
   "version": "0.1.0",
   "description": "Zero-dependency CLI proxy, latency profiler, and JSON-RPC replay debugger for MCP (Model Context Protocol) stdio servers.",
   "license": "MIT",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/monchorox/mcp-trace.git"
+  },
   "bin": {
-    "mcp-trace": "./dist/src/cli.js"
+    "mcp-trace": "dist/src/cli.js"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "files": [
-    "dist",
+    "dist/src",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "test": "npm run build && node --test dist/test/*.test.js"
+    "test": "npm run build && node --test dist/test/*.test.js",
+    "prepublishOnly": "npm test"
   },
   "engines": {
     "node": ">=20.0.0"

@@ -1158,3 +1158,66 @@ test("IncrementalTraceReader buffers partial lines and reads newly appended JSON
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("inspect histogram counts boundary latencies and omits unmeasured records", async () => {
+  const tmp = await mkdtemp(join(tmpdir(), "mcp-trace-histogram-"));
+  try {
+    const file = join(tmp, "trace.jsonl");
+    const durations = [0, 9.99, 10, 49.99, 50, 199.99, 200, 999.99, 1000, 1000.01];
+    const rows = durations.map((durationMs) => ({
+      direction: "server->client",
+      kind: "response",
+      toolName: durationMs > 1000 ? "other" : "lookup",
+      durationMs,
+    }));
+    await writeFile(file, [...rows,
+      { direction: "server->client", kind: "response", toolName: "lookup" },
+      { direction: "client->server", kind: "request", durationMs: 9000 },
+    ].map((row) => JSON.stringify(row)).join("\n"));
+    const expected = [
+      { label: "<10ms", count: 2 },
+      { label: "10-50ms", count: 2 },
+      { label: "50-200ms", count: 2 },
+      { label: "200-1000ms", count: 3 },
+      { label: ">1000ms", count: 1 },
+    ];
+
+    const standard = await runCli(["inspect", file, "--json"]);
+    const measured = await runCli(["inspect", file, "--histogram", "--json"]);
+    assert.equal(standard.code, 0);
+    assert.equal(measured.code, 0);
+    const { latencyHistogram, ...summary } = JSON.parse(measured.stdout);
+    assert.deepEqual(summary, JSON.parse(standard.stdout));
+    assert.equal("latencyHistogram" in summary, false);
+    assert.deepEqual(latencyHistogram, expected);
+
+    const terminal = await runCli(["inspect", file, "--histogram"]);
+    assert.equal(terminal.code, 0);
+    assert.match(terminal.stdout, /Latency histogram/);
+    for (const { label, count } of expected) {
+      assert.ok(terminal.stdout.includes(`${label}: ${count}`));
+    }
+
+    const lookup = await runCli(["inspect", file, "--filter", "lookup", "--histogram", "--json"]);
+    assert.equal(lookup.code, 0);
+    assert.deepEqual(JSON.parse(lookup.stdout).latencyHistogram.map((bucket: { count: number }) => bucket.count), [2, 2, 2, 3, 0]);
+
+    const noErrors = await runCli(["inspect", file, "--errors-only", "--histogram", "--json"]);
+    assert.equal(noErrors.code, 0);
+    assert.deepEqual(JSON.parse(noErrors.stdout).latencyHistogram.map((bucket: { count: number }) => bucket.count), [0, 0, 0, 0, 0]);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("summarizeTrace reports a real zero separately from missing durations", () => {
+  const records = parseTraceLines([
+    { direction: "server->client", kind: "response", durationMs: 0 },
+    { direction: "server->client", kind: "response" },
+    { direction: "server->client", kind: "error", durationMs: -1 },
+    { direction: "server->client", kind: "error", durationMs: 1001 },
+    { direction: "client->server", kind: "request", durationMs: 16 },
+  ].map((row) => JSON.stringify(row)).join("\n"));
+  assert.equal(summarizeTrace(records).latencyHistogram, undefined);
+  assert.deepEqual(summarizeTrace(records, true).latencyHistogram?.map(({ count }) => count), [1, 0, 0, 0, 1]);
+});

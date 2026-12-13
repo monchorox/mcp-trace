@@ -60,7 +60,21 @@ function computeP95(samples: number[]): number {
   return sorted[idx]!;
 }
 
-export function summarizeTrace(records: TraceRecord[]): TraceSummary {
+type LatencyBucket = { label: string; count: number };
+type InspectSummary = TraceSummary & { latencyHistogram?: LatencyBucket[] };
+
+function histogramOf(latencies: number[]): LatencyBucket[] {
+  const buckets = ["<10ms", "10-50ms", "50-200ms", "200-1000ms", ">1000ms"]
+    .map((label) => ({ label, count: 0 }));
+  for (const ms of latencies) {
+    if (!Number.isFinite(ms) || ms < 0) continue;
+    const index = ms < 10 ? 0 : ms < 50 ? 1 : ms < 200 ? 2 : ms <= 1000 ? 3 : 4;
+    buckets[index]!.count++;
+  }
+  return buckets;
+}
+
+export function summarizeTrace(records: TraceRecord[], histogram = false): InspectSummary {
   let requests = 0;
   let responses = 0;
   let notifications = 0;
@@ -117,15 +131,27 @@ export function summarizeTrace(records: TraceRecord[]): TraceSummary {
     p95LatencyMs,
     maxLatencyMs,
     tools,
+    ...(histogram ? { latencyHistogram: histogramOf(latencies) } : {}),
   };
 }
 
-export function formatSummary(summary: TraceSummary): string {
+function formatHistogram(buckets?: LatencyBucket[]): string[] {
+  if (!buckets) return [];
+  const maximum = Math.max(1, ...buckets.map(({ count }) => count));
+  return ["", "  Latency histogram:", ...buckets.map(({ label, count }) => {
+    const bar = "#".repeat(Math.ceil(count * Math.min(20, maximum) / maximum));
+    return `    ${label}: ${count}${bar ? ` ${bar}` : ""}`;
+  })];
+}
+
+export function formatSummary(summary: InspectSummary): string {
   const lines = [
     `MCP Trace Summary`,
     `  Records:       ${summary.totalRecords} (${summary.requests} req, ${summary.responses} res, ${summary.notifications} notif, ${summary.errors} err)`,
     `  Latency:       avg ${summary.avgLatencyMs.toFixed(1)}ms | p95 ${summary.p95LatencyMs.toFixed(1)}ms | max ${summary.maxLatencyMs.toFixed(1)}ms`,
   ];
+
+  lines.push(...formatHistogram(summary.latencyHistogram));
 
   if (summary.tools.length > 0) {
     lines.push("", "  Tools:");
@@ -143,6 +169,7 @@ export interface InspectOptions {
   asJson?: boolean;
   filterTerm?: string;
   errorsOnly?: boolean;
+  histogram?: boolean;
 }
 
 export interface InspectGateOptions {
@@ -174,16 +201,16 @@ export function evaluateInspectGates(
 export async function inspectTrace(
   filePath: string,
   options: InspectOptions = {},
-): Promise<{ output: string; summary: TraceSummary }> {
-  const { asJson = false, filterTerm, errorsOnly = false } = options;
+): Promise<{ output: string; summary: InspectSummary }> {
+  const { asJson = false, filterTerm, errorsOnly = false, histogram = false } = options;
   const content = await readFile(filePath, "utf8");
   const parsedRecords = parseTraceLines(content);
   let records = errorsOnly ? filterErrorRecords(parsedRecords) : parsedRecords;
   if (filterTerm) records = filterTraceRecords(records, filterTerm);
-  const summary = summarizeTrace(records);
+  const summary = summarizeTrace(records, histogram);
   if (asJson) return { output: `${JSON.stringify(summary, null, 2)}\n`, summary };
   if (errorsOnly && summary.errors === 0) {
-    return { output: "MCP Trace Summary\n  No errors found in trace.\n", summary };
+    return { output: ["MCP Trace Summary", "  No errors found in trace.", ...formatHistogram(summary.latencyHistogram), ""].join("\n"), summary };
   }
   return { output: formatSummary(summary), summary };
 }

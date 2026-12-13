@@ -15,7 +15,7 @@ const HELP = `mcp-trace v0.1.0 - Zero-dependency MCP stdio proxy, profiler & rep
 
 Usage:
   mcp-trace [--out <file.jsonl>] [--redact] [--redact-keys <k1,k2>] [--quiet] -- <server-cmd> [args...]
-  mcp-trace inspect <trace.jsonl> [--filter <term>] [--errors-only] [--json] [--fail-on-error] [--max-p95 <ms>]
+  mcp-trace inspect <trace.jsonl> [--filter <term>] [--errors-only] [--histogram] [--json] [--fail-on-error] [--max-p95 <ms>]
   mcp-trace replay <trace.jsonl> [--timeout <ms>] [--strict] -- <server-cmd> [args...]
   mcp-trace diff <base.jsonl> <head.jsonl> [--json]
   mcp-trace export <trace.jsonl> --format markdown|html [--out <file>]
@@ -27,6 +27,7 @@ Usage:
   --redact-keys <k1,k2> extends sensitive key redaction (implies --redact).
   --filter matches inspect records by method or tool name, case-insensitively.
   --errors-only filters inspect output to error responses and their matching requests.
+  --histogram includes latency bucket counts for measured responses.
   --fail-on-error exits with status 1 if any JSON-RPC error is present in inspected records.
   --max-p95 <ms> exits with status 1 if overall p95 latency exceeds <ms>.
   --strict compares each live replay response against the recorded response and exits 1 on drift.
@@ -61,10 +62,11 @@ async function main(): Promise<void> {
     const flags = argv.slice(2);
     const asJson = flags.includes("--json");
     const errorsOnly = flags.includes("--errors-only");
+    const histogram = flags.includes("--histogram");
     const failOnError = flags.includes("--fail-on-error");
     const filterTerm = filterAt === -1 ? undefined : argv[filterAt + 1];
     if (filterAt !== -1 && (!filterTerm?.trim() || filterTerm.startsWith("--"))) {
-      process.stderr.write("Usage: mcp-trace inspect <trace.jsonl> [--filter <term>] [--errors-only] [--json] [--fail-on-error] [--max-p95 <ms>]\n");
+      process.stderr.write("Usage: mcp-trace inspect <trace.jsonl> [--filter <term>] [--errors-only] [--histogram] [--json] [--fail-on-error] [--max-p95 <ms>]\n");
       process.exit(1);
     }
     let maxP95Ms: number | undefined;
@@ -79,7 +81,7 @@ async function main(): Promise<void> {
       }
       maxP95Ms = parsed;
     }
-    const { output, summary } = await inspectTrace(file, { asJson, filterTerm, errorsOnly });
+    const { output, summary } = await inspectTrace(file, { asJson, filterTerm, errorsOnly, histogram });
     process.stdout.write(output);
     const gate = evaluateInspectGates(summary, { failOnError, maxP95Ms });
     if (!gate.passed) {

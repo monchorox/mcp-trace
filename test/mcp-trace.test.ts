@@ -1601,6 +1601,52 @@ test("metadata-only proxy preserves wire bytes and removes bodies and error deta
     assert.deepEqual(records[4]?.payload.error, { code: -32603, message: "" });
     assert.equal(records[4]?.errorCode, -32603);
     assert.equal(records[4]?.errorMessage, undefined);
+    assert.ok(records.every((r) => r.payloadStripped === true));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("replay refuses a trace with metadata-only records before starting the server", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mcp-trace-strip-replay-"));
+  try {
+    const serverPath = join(dir, "mock.mjs");
+    const started = join(dir, "started.txt");
+    const trace = join(dir, "mixed.jsonl");
+    await writeFile(serverPath, `
+      import { writeFileSync } from "node:fs";
+      writeFileSync(${JSON.stringify(started)}, "started");
+      process.stdin.resume();
+    `, "utf8");
+    const full = {
+      ts: "2026-12-18T00:00:00.000Z", direction: "client->server", kind: "request",
+      id: 1, method: "tools/call", toolName: "lookup",
+      payload: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "lookup", arguments: { q: "x" } } },
+    };
+    const stripped = {
+      ts: "2026-12-18T00:00:01.000Z", direction: "client->server", kind: "request",
+      id: 2, method: "tools/call", toolName: "lookup", payloadStripped: true,
+      payload: { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "lookup" } },
+    };
+    await writeFile(trace, `${JSON.stringify(full)}\n${JSON.stringify(stripped)}\n`, "utf8");
+
+    await assert.rejects(
+      replayTraceFile(trace, process.execPath, [serverPath], 1000),
+      /1 metadata-only record\(s\) saved with --strip-payloads/,
+    );
+
+    const proc = spawn(process.execPath, [
+      resolve("dist/src/cli.js"), "replay", trace, "--strict", "--", process.execPath, serverPath,
+    ], { stdio: ["ignore", "pipe", "pipe"] });
+    const err: Buffer[] = [];
+    proc.stderr.on("data", (b: Buffer) => err.push(b));
+    const code = await new Promise<number | null>((resolveRun, rejectRun) => {
+      proc.on("error", rejectRun);
+      proc.on("close", resolveRun);
+    });
+    assert.equal(code, 1);
+    assert.match(Buffer.concat(err).toString(), /replay needs the original requests and responses/);
+    await assert.rejects(readFile(started, "utf8"), { code: "ENOENT" });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

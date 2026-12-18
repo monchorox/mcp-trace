@@ -100,6 +100,7 @@ export function runProxy(options: ProxyOptions): Promise<number> {
           ...rec, payload, id: payload.id,
           method: typeof rec.method === "string" ? rec.method : undefined,
           errorCode: payload.error?.code, errorMessage: undefined,
+          payloadStripped: true as const,
         }
         : rec;
       if (outStream) {

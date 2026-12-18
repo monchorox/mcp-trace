@@ -1544,6 +1544,12 @@ test("stripPayload keeps only request metadata and does not mutate its input", (
   });
   assert.equal(payload.params.arguments.body, "private");
   assert.equal(stripPayload({ params: { name: { body: "private" } } }).params, undefined);
+  assert.equal(stripPayload({
+    method: "example/label", params: { name: "synthetic-label" },
+  }).params, undefined);
+  assert.equal(stripPayload({
+    method: "tools/call", params: { name: "" },
+  }).params, undefined);
 });
 
 test("metadata-only proxy preserves wire bytes and removes bodies and error detail", async () => {

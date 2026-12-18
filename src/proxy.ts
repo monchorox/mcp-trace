@@ -47,7 +47,7 @@ export function redactPayload(value: unknown, extraKeys?: Iterable<string>): unk
 }
 
 export function stripPayload(message: JsonRpcMessage): JsonRpcMessage {
-  const name = message.params?.name;
+  const name = extractToolName(message);
   return {
     jsonrpc: message.jsonrpc === "2.0" ? message.jsonrpc : undefined,
     id: message.id === null || typeof message.id === "string" || typeof message.id === "number"

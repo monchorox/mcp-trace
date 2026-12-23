@@ -1,8 +1,8 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { parseTraceLines, summarizeTrace } from "./inspect.js";
+import { parseIsoTimestamp, parseTraceLines, summarizeTrace } from "./inspect.js";
 import type { TraceRecord, TraceSummary } from "./types.js";
 
-export type ExportFormat = "markdown" | "html";
+export type ExportFormat = "markdown" | "html" | "chrome-trace";
 
 export function escapeHtml(value: string): string {
   return value
@@ -170,6 +170,47 @@ ${timelineRows}
 `;
 }
 
+/** Export measured completions as Chrome Trace Event complete slices. */
+export function renderChromeTrace(records: TraceRecord[]): string {
+  const spans = records.flatMap((record) => {
+    if (record.kind !== "response" && record.kind !== "error") return [];
+    if (typeof record.durationMs !== "number" || !Number.isFinite(record.durationMs) || record.durationMs < 0) return [];
+    const endMs = typeof record.ts === "string" ? parseIsoTimestamp(record.ts) : undefined;
+    if (endMs === undefined) return [];
+    const dur = Math.round(record.durationMs * 1000);
+    // The proxy records wall-clock completion and monotonic elapsed time.
+    // Do not pair request IDs: merged traces may reuse the same IDs.
+    const ts = endMs * 1000 - dur;
+    if (!Number.isSafeInteger(dur) || !Number.isSafeInteger(ts)) return [];
+    return [{ record, ts, dur }];
+  }).sort((a, b) => a.ts - b.ts);
+
+  const sources = new Map<string | undefined, { pid: number; ends: number[] }>();
+  const traceEvents = spans.map(({ record, ts, dur }) => {
+    let source = sources.get(record.source);
+    if (!source) {
+      source = { pid: sources.size + 1, ends: [] };
+      sources.set(record.source, source);
+    }
+    // Complete slices on one thread must not partially overlap. Allocate
+    // virtual lanes per source, reusing a lane once its previous slice ends.
+    let lane = source.ends.findIndex((end) => end <= ts);
+    if (lane === -1) lane = source.ends.length;
+    source.ends[lane] = ts + dur;
+    return {
+      name: formatRecordLabel(record),
+      cat: record.kind === "error" ? "mcp.error" : "mcp",
+      ph: "X",
+      ts,
+      dur,
+      pid: source.pid,
+      tid: lane + 1,
+      args: { id: record.id, source: record.source, errorCode: record.errorCode },
+    };
+  });
+  return JSON.stringify({ traceEvents }, null, 2) + "\n";
+}
+
 export async function exportTraceFile(
   filePath: string,
   format: ExportFormat,
@@ -177,10 +218,11 @@ export async function exportTraceFile(
 ): Promise<string> {
   const content = await readFile(filePath, "utf8");
   const records = parseTraceLines(content);
-  const summary = summarizeTrace(records);
-  const output = format === "html"
-    ? renderHtmlReport(records, summary)
-    : renderMarkdownReport(records, summary);
+  const output = format === "chrome-trace"
+    ? renderChromeTrace(records)
+    : format === "html"
+      ? renderHtmlReport(records)
+      : renderMarkdownReport(records);
   if (outFile) {
     await writeFile(outFile, output, "utf8");
   }

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { diffTraces, formatDiff } from "../src/diff.js";
-import { escapeHtml, renderHtmlReport, renderMarkdownReport } from "../src/export.js";
+import { escapeHtml, renderChromeTrace, renderHtmlReport, renderMarkdownReport } from "../src/export.js";
 import { evaluateInspectGates, filterErrorRecords, filterTimeRange, filterTraceRecords, findSlowCalls, formatSlowCalls, formatSummary, inspectTraceFile, parseIsoTimestamp, parseTraceLines, summarizeTrace } from "../src/inspect.js";
 import { mergeTraces, sourceNames } from "../src/merge.js";
 import { extractToolName, LineFrameParser } from "../src/parser.js";
@@ -1122,7 +1122,7 @@ test("mcp-trace export CLI writes markdown to stdout and html to --out file", as
 
     const badFmt = await runCli(["export", tracePath, "--format", "pdf"]);
     assert.equal(badFmt.code, 1);
-    assert.match(badFmt.stderr, /--format must be "markdown" or "html"/);
+    assert.match(badFmt.stderr, /--format must be "markdown", "html", or "chrome-trace"/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -1726,6 +1726,64 @@ test("merge CLI writes to stdout or --out and validates its arguments", async ()
       assert.equal(result.code, 1);
       assert.match(result.stderr, message);
     }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Chrome Trace uses measured completions and separates overlapping merged calls", () => {
+  const completion = (ms: number, durationMs: number, toolName: string, source?: string): TraceRecord => ({
+    ts: new Date(Date.parse("2026-12-06T00:00:00Z") + ms).toISOString(),
+    direction: "server->client", kind: "response", id: 1,
+    method: "tools/call", toolName, source, durationMs, payload: { result: "SECRET" },
+  });
+  const result = completion(100, 80, "a", "first");
+  const error = { ...completion(120, 70, "b", "first"), kind: "error" as const, errorCode: -32000, errorMessage: "SECRET" };
+  const records: TraceRecord[] = [
+    completion(90, 80, "c", "second"),
+    error, result, completion(140, 20, "d", "first"),
+    { ...result, durationMs: undefined },
+    { ...result, durationMs: -1 },
+    { ...result, durationMs: Number.POSITIVE_INFINITY },
+    { ...result, ts: "bad" },
+    { ...result, kind: "request" },
+    { ...result, kind: "notification" },
+  ];
+  const output = renderChromeTrace(records);
+  const { traceEvents: events } = JSON.parse(output);
+  assert.equal(events.length, 4);
+  assert.deepEqual(events.map((e: { name: string }) => e.name), ["tools/call(c)", "tools/call(a)", "tools/call(b)", "tools/call(d)"]);
+  assert.equal(events[1].ts, Date.parse(result.ts) * 1000 - 80000);
+  assert.equal(events[1].dur, 80000);
+  assert.equal(events[1].ph, "X");
+  assert.notEqual(events[0].pid, events[1].pid);
+  assert.equal(events[1].pid, events[2].pid);
+  assert.notEqual(events[1].tid, events[2].tid);
+  assert.equal(events[1].tid, events[3].tid);
+  assert.equal(events[2].cat, "mcp.error");
+  assert.equal(events[2].args.errorCode, -32000);
+  assert.doesNotMatch(output, /SECRET/);
+  assert.deepEqual(JSON.parse(renderChromeTrace([])), { traceEvents: [] });
+});
+
+test("Chrome Trace CLI emits identical JSON on stdout and --out", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mcp-trace-chrome-"));
+  try {
+    const tracePath = join(dir, "trace.jsonl");
+    const out = join(dir, "trace.json");
+    const record: TraceRecord = {
+      ts: "2026-12-06T00:00:00.000Z", direction: "server->client",
+      kind: "response", method: "tools/list", durationMs: 0.125,
+      payloadStripped: true, payload: {},
+    };
+    await writeFile(tracePath, JSON.stringify(record) + "\n");
+    const result = await runCli(["export", tracePath, "--format", "chrome-trace"]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).traceEvents[0].dur, 125);
+    const toFile = await runCli(["export", tracePath, "--format", "chrome-trace", "--out", out]);
+    assert.equal(toFile.code, 0, toFile.stderr);
+    assert.equal(toFile.stdout, "");
+    assert.equal(await readFile(out, "utf8"), result.stdout);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

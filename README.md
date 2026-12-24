@@ -133,15 +133,22 @@ Compares per-method and per-tool call counts, error counts, average latency, and
 p95 latency between `base.jsonl` and `head.jsonl`, and highlights newly added or
 removed tools.
 
-### 5. Export shareable HTML or Markdown reports
+### 5. Export shareable reports or Chrome Trace timelines
 
 ```bash
 mcp-trace export session.jsonl --format markdown
 mcp-trace export session.jsonl --format html --out report.html
+mcp-trace export session.jsonl --format chrome-trace --out trace.json
 ```
 
 Renders summary metrics, per-tool latency/error tables, and a JSON-RPC call
-timeline. Writes to `stdout` when `--out` is omitted.
+timeline. The Chrome Trace format emits measured response/error durations, in
+microseconds, as complete events for Chrome tracing or Perfetto. It estimates
+start times from recorded completion timestamps and durations; merged trace
+sources and overlapping calls use separate virtual tracks. Unmeasured records
+are omitted. Raw payloads and error messages are not exported, but method and
+tool names, request IDs, and source filenames may still contain private metadata.
+Writes to `stdout` when `--out` is omitted.
 
 ### 6. Live-follow a trace file in real time
 

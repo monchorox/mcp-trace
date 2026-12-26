@@ -15,7 +15,7 @@ const MAX_TIMEOUT_MS = 2147483647;
 const HELP = `mcp-trace v0.1.0 - Zero-dependency MCP stdio proxy, profiler & replay debugger
 
 Usage:
-  mcp-trace [--out <file.jsonl>] [--redact] [--redact-keys <k1,k2>] [--strip-payloads] [--quiet] -- <server-cmd> [args...]
+  mcp-trace [--out <file.jsonl>] [--max-size <bytes>] [--redact] [--redact-keys <k1,k2>] [--strip-payloads] [--quiet] -- <server-cmd> [args...]
   mcp-trace inspect <trace.jsonl> [--filter <term>] [--errors-only] [--histogram] [--slow-ms <ms>] [--since <iso>] [--until <iso>] [--json] [--fail-on-error] [--max-p95 <ms>]
   mcp-trace replay <trace.jsonl> [--timeout <ms>] [--strict] -- <server-cmd> [args...]
   mcp-trace diff <base.jsonl> <head.jsonl> [--json]
@@ -24,6 +24,7 @@ Usage:
   mcp-trace merge <a.jsonl> <b.jsonl> [...] [--out <file>]
   mcp-trace --help
 
+  --max-size <bytes> rotates --out between records and keeps two previous files.
   --redact replaces values of known sensitive keys in recorded payloads only.
            Forwarded stdin/stdout bytes are not modified.
   --redact-keys <k1,k2> extends sensitive key redaction (implies --redact).
@@ -307,6 +308,17 @@ async function main(): Promise<void> {
   const [command, ...cmdArgs] = argv.slice(sep + 1);
   const outIdx = flags.indexOf("--out");
   const outFile = outIdx !== -1 ? flags[outIdx + 1] : undefined;
+  const sizeIdx = flags.indexOf("--max-size");
+  let maxSize: number | undefined;
+  if (sizeIdx !== -1) {
+    const raw = flags[sizeIdx + 1];
+    if (!outFile || outFile.startsWith("--") || !raw || !/^\d+$/.test(raw)
+        || !Number.isSafeInteger(Number(raw)) || Number(raw) < 1) {
+      process.stderr.write("Error: --max-size requires --out and a positive integer byte count.\n");
+      process.exit(1);
+    }
+    maxSize = Number(raw);
+  }
   const redact = flags.includes("--redact");
   const redactKeysIdx = flags.indexOf("--redact-keys");
   let redactKeys: string[] | undefined;
@@ -321,7 +333,7 @@ async function main(): Promise<void> {
   const quiet = flags.includes("--quiet");
   const stripPayloads = flags.includes("--strip-payloads");
 
-  const code = await runProxy({ command, args: cmdArgs, outFile, redact, redactKeys, stripPayloads, quiet });
+  const code = await runProxy({ command, args: cmdArgs, outFile, maxSize, redact, redactKeys, stripPayloads, quiet });
   process.exit(code);
 }
 

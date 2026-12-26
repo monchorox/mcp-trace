@@ -1788,3 +1788,98 @@ test("Chrome Trace CLI emits identical JSON on stdout and --out", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("proxy rotates whole records, counts existing bytes and retains two backups", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mcp-trace-rotate-"));
+  try {
+    const file = join(dir, "session.jsonl");
+    const original = '{"note":"earlier session"}\n';
+    await writeFile(file, original);
+    const frames = [1, 2, 3].map((id) => JSON.stringify({
+      jsonrpc: "2.0", id, result: { text: "café ☕" },
+    }) + "\n");
+    const send = (lines: string[]) => runCli([
+      "--out", file, "--max-size", "1", "--quiet", "--", process.execPath,
+      "-e", `process.stdout.write(${JSON.stringify(lines.join(""))})`,
+    ]);
+    const first = await send(frames.slice(0, 2));
+    assert.equal(first.code, 0, first.stderr);
+    assert.equal(first.stdout, frames.slice(0, 2).join(""));
+    assert.equal(await readFile(join(dir, "session.2.jsonl"), "utf8"), original);
+
+    const second = await send(frames.slice(2));
+    assert.equal(second.code, 0, second.stderr);
+    assert.equal(second.stdout, frames[2]);
+    for (const [i, name] of ["session.2.jsonl", "session.1.jsonl", "session.jsonl"].entries()) {
+      const line = await readFile(join(dir, name), "utf8");
+      assert.equal(line.split("\n").length, 2);
+      assert.ok(line.endsWith("\n"));
+      assert.deepEqual(JSON.parse(line).payload, JSON.parse(frames[i]));
+    }
+    await assert.rejects(readFile(join(dir, "session.3.jsonl")), { code: "ENOENT" });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("proxy measures UTF-8 bytes and rotates only when the next line exceeds the limit", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mcp-trace-bytes-"));
+  try {
+    const file = join(dir, "session.jsonl");
+    const frame = JSON.stringify({ jsonrpc: "2.0", method: "notify", params: { text: "☃☃" } }) + "\n";
+    const send = (size: number) => runCli([
+      "--out", file, "--max-size", String(size), "--quiet", "--", process.execPath,
+      "-e", `process.stdout.write(${JSON.stringify(frame)})`,
+    ]);
+    assert.equal((await send(1024)).code, 0);
+    const bytes = (await readFile(file)).length;
+    assert.equal((await send(2 * bytes)).code, 0);
+    assert.equal((await readFile(file)).length, 2 * bytes);
+    assert.equal((await send(3 * bytes - 1)).code, 0);
+    assert.equal((await readFile(join(dir, "session.1.jsonl"))).length, 2 * bytes);
+    assert.equal((await readFile(file)).length, bytes);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("proxy rejects a missing output or invalid byte limit before starting the server", async () => {
+  for (const flags of [["--max-size", "100"], ...["0", "-1", "1.5", "abc", "9007199254740992", ""]
+    .map((size) => ["--out", "unused.jsonl", "--max-size", size])]) {
+    const result = await runCli([...flags, "--", process.execPath, "-e", "console.log('started')"]);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /--max-size/);
+    assert.equal(result.stdout, "");
+  }
+});
+
+test("a response still matches its pending request across rotation", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mcp-trace-pair-"));
+  try {
+    const file = join(dir, "trace.jsonl");
+    const request = '{"jsonrpc":"2.0","id":4,"method":"initialize"}\n';
+    const reply = '{"jsonrpc":"2.0","id":4,"result":{}}\n';
+    const proc = spawn(process.execPath, [
+      resolve("dist/src/cli.js"), "--out", file, "--max-size", "1", "--quiet",
+      "--", process.execPath, "-e",
+      `process.stdin.resume().on("end", () => process.stdout.write(${JSON.stringify(reply)}))`,
+    ]);
+    let stdout = "";
+    proc.stdout.on("data", (data) => (stdout += data));
+    const code = await new Promise<number | null>((resolveRun, rejectRun) => {
+      proc.on("error", rejectRun);
+      proc.on("close", resolveRun);
+      proc.stdin.end(request);
+    });
+    assert.equal(code, 0);
+    assert.equal(stdout, reply);
+    const sent = JSON.parse(await readFile(join(dir, "trace.1.jsonl"), "utf8"));
+    const received = JSON.parse(await readFile(file, "utf8"));
+    assert.deepEqual(sent.payload, JSON.parse(request));
+    assert.deepEqual(received.payload, JSON.parse(reply));
+    assert.equal(received.method, "initialize");
+    assert.ok(received.durationMs >= 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

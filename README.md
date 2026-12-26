@@ -43,6 +43,19 @@ Add `--quiet` to suppress live `stderr` logs while still saving the trace file:
 mcp-trace --out session.jsonl --quiet -- python -m my_mcp_server
 ```
 
+To limit disk use on a long run, set a positive byte count with `--max-size`:
+
+```bash
+mcp-trace --out session.jsonl --max-size 10485760 -- python -m my_mcp_server
+```
+
+This example rolls over before the next complete UTF-8 line would exceed
+10 MiB, counting any existing bytes. A single larger record stays intact in
+its own file. Reserve `session.1.jsonl` and `session.2.jsonl` for the two
+most recent backups. Rotation replaces the oldest backup. Read them in
+order from `.2` to `.1` to the active `session.jsonl`. Without `--max-size`,
+the proxy keeps appending as usual.
+
 Add `--redact` to replace values for the exact, case-insensitive keys `api_key`,
 `apikey`, `x-api-key`, `token`, `secret`, `password`, and `authorization` in
 recorded JSON-RPC payloads:

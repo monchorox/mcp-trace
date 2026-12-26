@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
-import { createWriteStream, type WriteStream } from "node:fs";
+import { createWriteStream } from "node:fs";
+import { finished } from "node:stream/promises";
+import { rotatingTrace } from "./rotate.js";
 import { extractToolName, LineFrameParser } from "./parser.js";
 import type { JsonRpcMessage, TraceRecord } from "./types.js";
 
@@ -7,6 +9,7 @@ export interface ProxyOptions {
   command: string;
   args: string[];
   outFile?: string;
+  maxSize?: number;
   redact?: boolean;
   stripPayloads?: boolean;
   redactKeys?: string[];
@@ -84,9 +87,18 @@ export function runProxy(options: ProxyOptions): Promise<number> {
       shell: false,
     });
 
-    const outStream: WriteStream | null = options.outFile
-      ? createWriteStream(options.outFile, { flags: "a", encoding: "utf8" })
-      : null;
+    const outStream = !options.outFile ? null
+      : options.maxSize === undefined ? createWriteStream(options.outFile, { flags: "a" })
+      : rotatingTrace(options.outFile, options.maxSize);
+    const flushed = outStream ? finished(outStream) : Promise.resolve();
+    flushed.catch((error) => {
+      child.kill();
+      reject(error);
+    });
+    outStream?.on("drain", () => {
+      process.stdin.resume();
+      child.stdout.resume();
+    });
 
     const pending = new Map<string, PendingRequest>();
     const inParser = new LineFrameParser();
@@ -107,7 +119,10 @@ export function runProxy(options: ProxyOptions): Promise<number> {
         const recorded = !options.stripPayloads && shouldRedact
           ? { ...rec, payload: redactPayload(rec.payload, options.redactKeys) }
           : metadataOnly;
-        outStream.write(`${JSON.stringify(recorded)}\n`);
+        if (!outStream.write(`${JSON.stringify(recorded)}\n`)) {
+          process.stdin.pause();
+          child.stdout.pause();
+        }
       }
       if (!options.quiet) process.stderr.write(formatStderrLine(metadataOnly));
     };
@@ -184,7 +199,7 @@ export function runProxy(options: ProxyOptions): Promise<number> {
 
     child.on("close", (code) => {
       outStream?.end();
-      resolve(code ?? 0);
+      flushed.then(() => resolve(code ?? 0), reject);
     });
   });
 }
